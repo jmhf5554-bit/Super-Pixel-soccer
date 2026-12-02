@@ -78,6 +78,8 @@ export class FootballEngine {
   private kickoffTeam: 'home' | 'away' = 'home';
   private ballCurveX = 0;
   private ballCurveY = 0;
+  private ownedBallOffX = 0;
+  private ownedBallOffY = -9;
 
   constructor(
     homeClub: Club,
@@ -221,6 +223,8 @@ export class FootballEngine {
     this.ball = this.createInitialBall();
     this.ballCurveX = 0;
     this.ballCurveY = 0;
+    this.ownedBallOffX = 0;
+    this.ownedBallOffY = receivingTeam === 'home' ? -9 : 9;
     this.isChargingShot = false;
     this.shotPower = 0;
 
@@ -300,7 +304,7 @@ export class FootballEngine {
         if (this.kickoffTeam === 'away') {
           const awayFwd = this.players.find((p) => p.team === 'away' && p.role === 'FWD');
           if (awayFwd) {
-            this.ball.ownerId = awayFwd.id;
+            this.setBallOwner(awayFwd);
           }
         }
       }
@@ -484,8 +488,8 @@ export class FootballEngine {
       const targetVx = nx * targetSpeed;
       const targetVy = ny * targetSpeed;
 
-      // Responsive arcade acceleration (instant yet smooth)
-      const accel = mag > 0.05 ? 1 - Math.pow(0.0005, dt) : 1 - Math.pow(0.0002, dt);
+      // Responsive arcade acceleration (crisp direction changes without icy drift)
+      const accel = mag > 0.05 ? 1 - Math.exp(-18 * dt) : 1 - Math.exp(-15 * dt);
       player.vx += (targetVx - player.vx) * accel;
       player.vy += (targetVy - player.vy) * accel;
 
@@ -499,6 +503,11 @@ export class FootballEngine {
     player.x += player.vx * dt;
     player.y += player.vy * dt;
     this.clampPlayerToBounds(player);
+
+    // Immediately sync owned ball ahead of the player in the same physics step
+    if (hasBall && player.stunTimer <= 0 && player.slideTimer <= 0) {
+      this.syncOwnedBall(player, dt);
+    }
 
     // Actions with ball
     if (hasBall && player.stunTimer <= 0 && player.slideTimer <= 0) {
@@ -937,6 +946,7 @@ export class FootballEngine {
     }
 
     this.steerPlayerToward(p, dribbleX, goalY, dt, 0.94);
+    this.syncOwnedBall(p, dt);
   }
 
   private updateGoalkeeperAI(gk: Player, dt: number) {
@@ -946,6 +956,7 @@ export class FootballEngine {
 
     // Distribute quickly & smartly to the safest open teammate after a save
     if (this.ball.ownerId === gk.id) {
+      this.syncOwnedBall(gk, dt);
       gk.aiThinkTimer -= dt;
       if (gk.aiThinkTimer <= 0) {
         const teammates = this.players.filter((m) => m.team === gk.team && m.id !== gk.id);
@@ -1057,15 +1068,85 @@ export class FootballEngine {
 
           // Physical contest steal on solid collision
           if (this.ball.ownerId === a.id && b.team !== a.team && Math.random() < 0.08) {
-            this.ball.ownerId = b.id;
+            this.setBallOwner(b);
             if (b.team === 'home' && b.role !== 'GK') this.controlledId = b.id;
           } else if (this.ball.ownerId === b.id && a.team !== b.team && Math.random() < 0.08) {
-            this.ball.ownerId = a.id;
+            this.setBallOwner(a);
             if (a.team === 'home' && a.role !== 'GK') this.controlledId = a.id;
           }
         }
       }
     }
+  }
+
+  private setBallOwner(player: Player) {
+    this.ball.ownerId = player.id;
+    this.ball.z = 0;
+    this.ball.vz = 0;
+    this.ballCurveX = 0;
+    this.ballCurveY = 0;
+    this.ball.lastTouchTeam = player.team;
+    this.ball.lastTouchNumber = player.number;
+
+    const dirMag = Math.hypot(player.dirX, player.dirY) || 1;
+    const fx = player.dirX / dirMag;
+    const fy = player.dirY / dirMag;
+    const relX = this.ball.x - player.x;
+    const relY = this.ball.y - player.y;
+    const forwardProj = relX * fx + relY * fy;
+
+    if (forwardProj >= 4) {
+      this.ownedBallOffX = clamp(relX, -12, 12);
+      this.ownedBallOffY = clamp(relY, -12, 12);
+    } else {
+      this.ownedBallOffX = fx * 9.0;
+      this.ownedBallOffY = fy * 9.0;
+    }
+    this.applyOwnedBallPosition(player);
+  }
+
+  private syncOwnedBall(owner: Player, dt: number) {
+    const dirMag = Math.hypot(owner.dirX, owner.dirY) || 1;
+    const fx = owner.dirX / dirMag;
+    const fy = owner.dirY / dirMag;
+    const spd = Math.hypot(owner.vx, owner.vy);
+
+    // Subtle forward dribble tap cadence in sync with running stride (always ahead, never behind)
+    const isSprinting = spd > owner.speed * 1.12;
+    const tapOffset =
+      spd > 14 ? Math.abs(Math.sin(owner.animFrame * 0.42)) * (isSprinting ? 3.2 : 1.7) : 0;
+    const forwardDist = 9.0 + tapOffset;
+
+    const targetOffX = fx * forwardDist;
+    const targetOffY = fy * forwardDist;
+
+    // Blend in player-local space so running & sprinting have zero world-space lag
+    const blend = dt > 0 ? 1 - Math.exp(-42 * dt) : 1;
+    this.ownedBallOffX += (targetOffX - this.ownedBallOffX) * blend;
+    this.ownedBallOffY += (targetOffY - this.ownedBallOffY) * blend;
+
+    // Keep ball strictly in front hemisphere on sharp turns or accelerations
+    const forwardProj = this.ownedBallOffX * fx + this.ownedBallOffY * fy;
+    if (forwardProj < forwardDist * 0.78) {
+      const latX = this.ownedBallOffX - forwardProj * fx;
+      const latY = this.ownedBallOffY - forwardProj * fy;
+      this.ownedBallOffX = fx * (forwardDist * 0.88) + latX * 0.45;
+      this.ownedBallOffY = fy * (forwardDist * 0.88) + latY * 0.45;
+    }
+
+    this.ball.spin += spd * dt * 0.14;
+    this.applyOwnedBallPosition(owner);
+  }
+
+  private applyOwnedBallPosition(owner: Player) {
+    this.ball.x = clamp(owner.x + this.ownedBallOffX, 2, PITCH.width - 2);
+    this.ball.y = clamp(owner.y + this.ownedBallOffY, 2, PITCH.height - 2);
+    this.ball.vx = owner.vx;
+    this.ball.vy = owner.vy;
+    this.ball.z = 0;
+    this.ball.vz = 0;
+    this.ballCurveX = 0;
+    this.ballCurveY = 0;
   }
 
   private updateBallPhysics(dt: number, checkScoringAndBounds: boolean) {
@@ -1075,18 +1156,7 @@ export class FootballEngine {
 
     const owner = this.getBallOwner();
     if (owner) {
-      const targetX = owner.x + owner.dirX * 8.8;
-      const targetY = owner.y + owner.dirY * 8.2;
-      const smooth = 1 - Math.pow(0.0001, dt);
-      this.ball.x += (targetX - this.ball.x) * smooth;
-      this.ball.y += (targetY - this.ball.y) * smooth;
-      this.ball.z = 0;
-      this.ball.vx = owner.vx;
-      this.ball.vy = owner.vy;
-      this.ball.vz = 0;
-      this.ballCurveX = 0;
-      this.ballCurveY = 0;
-      this.ball.spin += Math.hypot(owner.vx, owner.vy) * dt * 0.14;
+      this.applyOwnedBallPosition(owner);
       return;
     }
 
@@ -1225,20 +1295,12 @@ export class FootballEngine {
               this.ball.pickupCooldown = 0.24;
             } else {
               // Clean catch + quick distribution
-              this.ball.ownerId = p.id;
-              this.ball.z = 0;
-              this.ball.vz = 0;
+              this.setBallOwner(p);
               p.aiThinkTimer = 0.36;
             }
           } else {
             // Clean first-touch control (kills awkward bounce on trap)
-            this.ball.ownerId = p.id;
-            this.ball.z = 0;
-            this.ball.vz = 0;
-            this.ballCurveX = 0;
-            this.ballCurveY = 0;
-            this.ball.lastTouchTeam = p.team;
-            this.ball.lastTouchNumber = p.number;
+            this.setBallOwner(p);
             if (p.team === 'home' && p.role !== 'GK') {
               this.controlledId = p.id;
             } else if (p.role === 'GK') {
