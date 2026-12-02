@@ -444,10 +444,10 @@ function drawPlayerShadow(ctx: CanvasRenderingContext2D, p: Player, isControlled
 
   // Thin discreet ring on the turf beneath the controlled player
   if (isControlled) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = (p.feintTimer ?? 0) > 0 ? 'rgba(56, 189, 248, 0.95)' : 'rgba(255, 255, 255, 0.88)';
+    ctx.lineWidth = (p.feintTimer ?? 0) > 0 ? 1.5 : 1;
     ctx.beginPath();
-    ctx.ellipse(sx, sy, 10, 4.6, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx, sy, (p.feintTimer ?? 0) > 0 ? 12.5 : 10, (p.feintTimer ?? 0) > 0 ? 5.6 : 4.6, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
 }

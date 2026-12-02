@@ -682,6 +682,7 @@ export default function App() {
                 <div className="flex justify-between"><span className="text-slate-400">Passe</span><span className="font-mono-num text-white">K</span></div>
                 <div className="flex justify-between"><span className="text-slate-400">Enfiada / Carrinho</span><span className="font-mono-num text-white">L</span></div>
                 <div className="flex justify-between"><span className="text-slate-400">Sprint</span><span className="font-mono-num text-white">Shift</span></div>
+                <div className="flex justify-between"><span className="text-slate-400">Finta / Corte</span><span className="font-mono-num text-sky-300">E / Toque Shift</span></div>
                 <div className="flex justify-between"><span className="text-slate-400">Trocar / Pausa</span><span className="font-mono-num text-white">Q / P</span></div>
               </div>
             </div>

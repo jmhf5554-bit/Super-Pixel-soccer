@@ -60,6 +60,7 @@ export interface Player {
   diveDir: number; // -1 left, 0 none, 1 right
   diveTimer: number;
   aiThinkTimer: number;
+  feintTimer?: number;
 }
 
 export interface Ball {
@@ -108,6 +109,8 @@ export interface MatchStats {
   awayTackles: number;
   homePossessionTicks: number;
   awayPossessionTicks: number;
+  homeDribbles?: number;
+  styleGoals?: number;
 }
 
 export interface PenaltyState {
@@ -150,6 +153,7 @@ export interface InputState {
   throughPressed: boolean;
   sprintDown: boolean;
   switchPressed: boolean;
+  feintPressed: boolean;
 }
 
 export interface BracketMatch {
@@ -253,6 +257,14 @@ export interface TrophyRecord {
   competition: 'league' | 'cup';
 }
 
+export interface MatchChallenge {
+  id: string;
+  label: string;
+  type: 'goals' | 'assists' | 'dribbles' | 'tackles' | 'rating' | 'goal_or_assist';
+  target: number;
+  rewardXp: number;
+}
+
 export interface PlayerCareerState {
   version: 1;
   profile: PlayerCareerProfile;
@@ -266,11 +278,13 @@ export interface PlayerCareerState {
   seasonGoals: number;
   seasonAssists: number;
   seasonTackles: number;
+  seasonDribbles?: number;
   seasonRatings: number[];
   trophies: TrophyRecord[];
   news: SeasonNewsItem[];
   seasonComplete: boolean;
   transferOffers: TransferOffer[];
+  currentChallenge?: MatchChallenge;
   lastMatchSummary?: {
     opponentId: string;
     homeScore: number;
@@ -278,8 +292,11 @@ export interface PlayerCareerState {
     goals: number;
     assists: number;
     tackles: number;
+    dribbles?: number;
     rating: number;
     xpEarned: number;
+    challengeLabel?: string;
+    challengeCompleted?: boolean;
   };
 }
 
@@ -339,6 +356,7 @@ export interface PlayerMatchPerformance {
   goals: number;
   assists: number;
   tackles: number;
+  dribbles: number;
   passes: number;
   shots: number;
   rating: number;

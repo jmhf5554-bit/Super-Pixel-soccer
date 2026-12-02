@@ -99,8 +99,12 @@ export class FootballEngine {
   private playerGoals = 0;
   private playerAssists = 0;
   private playerTackles = 0;
+  private playerDribbles = 0;
   private playerPasses = 0;
   private playerShots = 0;
+  private feintCooldown = 0;
+  private feintSide = 1;
+  private styleDribbleTimer = 0;
 
   constructor(
     homeClub: Club,
@@ -313,6 +317,7 @@ export class FootballEngine {
       p.stunTimer = 0;
       p.diveTimer = 0;
       p.kickTimer = 0;
+      p.feintTimer = 0;
       p.stamina = 100;
       if (p.role === 'GK') {
         p.x = p.homeX;
@@ -350,6 +355,12 @@ export class FootballEngine {
     const safeDt = Math.min(0.05, dt);
     if (this.callForPassTimer > 0) {
       this.callForPassTimer = Math.max(0, this.callForPassTimer - safeDt);
+    }
+    if (this.feintCooldown > 0) {
+      this.feintCooldown = Math.max(0, this.feintCooldown - safeDt);
+    }
+    if (this.styleDribbleTimer > 0) {
+      this.styleDribbleTimer = Math.max(0, this.styleDribbleTimer - safeDt);
     }
 
     // Decay visual timers
@@ -536,6 +547,7 @@ export class FootballEngine {
       if (p.slideCooldown > 0) p.slideCooldown = Math.max(0, p.slideCooldown - dt);
       if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
       if (p.diveTimer > 0) p.diveTimer = Math.max(0, p.diveTimer - dt);
+      if (p.feintTimer && p.feintTimer > 0) p.feintTimer = Math.max(0, p.feintTimer - dt);
     }
   }
 
@@ -562,6 +574,11 @@ export class FootballEngine {
       const nx = mag > 0.05 ? input.moveX / Math.max(1, mag) : 0;
       const ny = mag > 0.05 ? input.moveY / Math.max(1, mag) : 0;
 
+      // Street Power style Finta / Corte Rápido (E or quick Sprint tap)
+      if (input.feintPressed && this.feintCooldown <= 0 && player.stamina >= 12) {
+        this.executeFeint(player, nx, ny, hasBall);
+      }
+
       const sprinting = input.sprintDown && player.stamina > 3 && mag > 0.1;
       const drainMult = player.id === this.lockedPlayerId ? this.playerStaminaDrainMult : 1;
       if (sprinting) {
@@ -570,22 +587,41 @@ export class FootballEngine {
         player.stamina = Math.min(100, player.stamina + dt * 28);
       }
 
-      const dribbleMult = player.id === this.lockedPlayerId ? this.playerDribbleMult : 1;
-      const dribbleFactor = hasBall ? clamp(0.96 * dribbleMult, 0.92, 1.02) : 1.0;
-      const sprintMult = sprinting ? 1.36 : 1.0;
-      const targetSpeed = player.speed * dribbleFactor * sprintMult;
-      const targetVx = nx * targetSpeed;
-      const targetVy = ny * targetSpeed;
+      if ((player.feintTimer ?? 0) > 0) {
+        // Burst agility during active feint / elastic cut + sparkle trail at feet
+        player.animFrame += dt * 34;
+        if (Math.random() < 0.72) {
+          this.particles.push({
+            x: player.x + (Math.random() - 0.5) * 6,
+            y: player.y + (Math.random() - 0.5) * 4,
+            z: 2,
+            vx: -player.vx * 0.18 + (Math.random() - 0.5) * 18,
+            vy: -player.vy * 0.18 + (Math.random() - 0.5) * 18,
+            vz: 10 + Math.random() * 14,
+            life: 0.24,
+            maxLife: 0.24,
+            color: Math.random() < 0.5 ? '#38bdf8' : '#a3e635',
+            size: 2,
+          });
+        }
+      } else {
+        const dribbleMult = player.id === this.lockedPlayerId ? this.playerDribbleMult : 1;
+        const dribbleFactor = hasBall ? clamp(0.96 * dribbleMult, 0.92, 1.02) : 1.0;
+        const sprintMult = sprinting ? 1.36 : 1.0;
+        const targetSpeed = player.speed * dribbleFactor * sprintMult;
+        const targetVx = nx * targetSpeed;
+        const targetVy = ny * targetSpeed;
 
-      // Responsive arcade acceleration (crisp direction changes without icy drift)
-      const accel = mag > 0.05 ? 1 - Math.exp(-18 * dt) : 1 - Math.exp(-15 * dt);
-      player.vx += (targetVx - player.vx) * accel;
-      player.vy += (targetVy - player.vy) * accel;
+        // Responsive arcade acceleration (crisp direction changes without icy drift)
+        const accel = mag > 0.05 ? 1 - Math.exp(-18 * dt) : 1 - Math.exp(-15 * dt);
+        player.vx += (targetVx - player.vx) * accel;
+        player.vy += (targetVy - player.vy) * accel;
 
-      if (mag > 0.12) {
-        player.dirX = nx;
-        player.dirY = ny;
-        player.animFrame += dt * (sprinting ? 27 : 20);
+        if (mag > 0.12) {
+          player.dirX = nx;
+          player.dirY = ny;
+          player.animFrame += dt * (sprinting ? 27 : 20);
+        }
       }
     }
 
@@ -638,6 +674,66 @@ export class FootballEngine {
         this.startSlideTackle(player);
       } else if (input.passPressed && !this.lockedPlayerId) {
         this.switchControlledPlayer();
+      }
+    }
+  }
+
+  private executeFeint(player: Player, nx: number, ny: number, hasBall: boolean) {
+    const hasDir = Math.hypot(nx, ny) > 0.1;
+    const baseDirX = hasDir ? nx : player.dirX;
+    const baseDirY = hasDir ? ny : player.dirY;
+    const mag = Math.hypot(baseDirX, baseDirY) || 1;
+    const bx = baseDirX / mag;
+    const by = baseDirY / mag;
+
+    // If cutting into a new direction, snap sharply there; otherwise perform an agile diagonal elastic step
+    const dot = bx * player.dirX + by * player.dirY;
+    let cutX = bx;
+    let cutY = by;
+    if (dot > 0.88 || !hasDir) {
+      const angle = 0.56 * this.feintSide;
+      this.feintSide *= -1;
+      cutX = bx * Math.cos(angle) - by * Math.sin(angle);
+      cutY = bx * Math.sin(angle) + by * Math.cos(angle);
+    }
+
+    const drainMult = player.id === this.lockedPlayerId ? this.playerStaminaDrainMult : 1;
+    player.stamina = Math.max(0, player.stamina - 11 * drainMult);
+    player.feintTimer = 0.21;
+    this.feintCooldown = clamp(0.78 - (this.playerDribbleMult - 1) * 1.8, 0.55, 0.85);
+
+    const burstSpeed = player.speed * 1.66 * (player.id === this.lockedPlayerId ? this.playerDribbleMult : 1);
+    player.dirX = cutX;
+    player.dirY = cutY;
+    player.vx = cutX * burstSpeed;
+    player.vy = cutY * burstSpeed;
+
+    sound.feint();
+    this.spawnDust(player.x, player.y, '#38bdf8');
+
+    // Ankle-breaker timing check: shake nearby marking defenders
+    if (hasBall) {
+      let beatCount = 0;
+      for (const opp of this.players) {
+        if (opp.team === player.team || opp.role === 'GK' || opp.stunTimer > 0) continue;
+        const d = dist(player.x, player.y, opp.x, opp.y);
+        if (d < 38) {
+          opp.stunTimer = 0.45;
+          beatCount++;
+          this.spawnDust(opp.x, opp.y, '#a3e635');
+        }
+      }
+
+      if (beatCount > 0) {
+        this.stats.homeDribbles = (this.stats.homeDribbles ?? 0) + beatCount;
+        if (player.id === this.lockedPlayerId) {
+          this.playerDribbles += beatCount;
+        }
+        if (this.mode === 'duel1v1') {
+          this.styleDribbleTimer = 4.8;
+          sound.styleBonus();
+          this.showTransientBanner('DRIBLE DE RUA!', 'BÔNUS DE ESTILO ATIVO!');
+        }
       }
     }
   }
@@ -1510,13 +1606,23 @@ export class FootballEngine {
     this.shotPower = 0;
 
     const club = scoringTeam === 'home' ? this.homeClub : this.awayClub;
-    this.bannerText = `GOLO DO ${club.name.toUpperCase()}!`;
-    this.bannerSubtext = `${this.homeClub.shortName} ${this.homeScore} - ${this.awayScore} ${this.awayClub.shortName}`;
+    const isStyleGoal = scoringTeam === 'home' && this.mode === 'duel1v1' && this.styleDribbleTimer > 0;
+    if (isStyleGoal) {
+      this.stats.styleGoals = (this.stats.styleGoals ?? 0) + 1;
+      this.styleDribbleTimer = 0;
+      this.bannerText = 'GOLAÇO DE RUA!';
+      this.bannerSubtext = `${this.homeClub.shortName} ${this.homeScore} - ${this.awayScore} ${this.awayClub.shortName} · +ESTILO!`;
+      sound.styleBonus();
+    } else {
+      this.bannerText = `GOLO DO ${club.name.toUpperCase()}!`;
+      this.bannerSubtext = `${this.homeClub.shortName} ${this.homeScore} - ${this.awayScore} ${this.awayClub.shortName}`;
+    }
 
     sound.goal();
 
-    // Confetti burst in scoring club colors
-    for (let i = 0; i < 42; i++) {
+    // Confetti burst in scoring club colors (+ street neon sparks on style goal)
+    const count = isStyleGoal ? 58 : 42;
+    for (let i = 0; i < count; i++) {
       this.particles.push({
         x: this.ball.x + (Math.random() - 0.5) * 30,
         y: this.ball.y + (Math.random() - 0.5) * 18,
@@ -1526,7 +1632,12 @@ export class FootballEngine {
         vz: 45 + Math.random() * 90,
         life: 1.5,
         maxLife: 1.5,
-        color: i % 2 === 0 ? club.kit.primary : club.kit.secondary,
+        color:
+          isStyleGoal && i % 3 === 0
+            ? '#38bdf8'
+            : i % 2 === 0
+            ? club.kit.primary
+            : club.kit.secondary,
         size: 3,
       });
     }
@@ -1817,6 +1928,7 @@ export class FootballEngine {
       this.playerGoals * 1.15 +
       this.playerAssists * 0.8 +
       this.playerTackles * 0.45 +
+      this.playerDribbles * 0.35 +
       Math.min(0.8, this.playerPasses * 0.08) +
       Math.min(0.4, this.playerShots * 0.1) +
       winBonus;
@@ -1824,6 +1936,7 @@ export class FootballEngine {
       goals: this.playerGoals,
       assists: this.playerAssists,
       tackles: this.playerTackles,
+      dribbles: this.playerDribbles,
       passes: this.playerPasses,
       shots: this.playerShots,
       rating: Number(clamp(raw, 5.0, 10.0).toFixed(1)),

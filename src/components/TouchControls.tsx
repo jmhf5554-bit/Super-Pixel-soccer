@@ -8,6 +8,7 @@ interface TouchControlsProps {
   onThrough: () => void;
   onSprintChange: (down: boolean) => void;
   onSwitch: () => void;
+  onFeint: () => void;
 }
 
 export const TouchControls: React.FC<TouchControlsProps> = ({
@@ -18,6 +19,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onThrough,
   onSprintChange,
   onSwitch,
+  onFeint,
 }) => {
   const stickRef = useRef<HTMLDivElement | null>(null);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
@@ -81,11 +83,11 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
-            onSwitch();
+            onFeint();
           }}
-          className="flex h-12 w-14 items-center justify-center rounded-xl border border-white/25 bg-slate-900/75 text-[11px] font-bold tracking-tight text-slate-100 active:scale-95"
+          className="flex h-12 w-14 items-center justify-center rounded-xl border border-cyan-400/60 bg-cyan-500/80 text-[11px] font-extrabold tracking-tight text-slate-950 active:scale-95"
         >
-          TROCA
+          FINTA
         </button>
 
         <button
@@ -117,9 +119,20 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
+            onSwitch();
+          }}
+          className="flex h-14 w-14 items-center justify-center rounded-xl border border-white/25 bg-slate-900/75 text-[11px] font-bold tracking-tight text-slate-100 active:scale-95"
+        >
+          TROCA
+        </button>
+
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.preventDefault();
             onPass();
           }}
-          className="col-span-1 flex h-14 w-14 items-center justify-center rounded-xl border-2 border-emerald-300/60 bg-emerald-500/80 text-xs font-extrabold text-slate-950 active:scale-95"
+          className="flex h-14 w-14 items-center justify-center rounded-xl border-2 border-emerald-300/60 bg-emerald-500/80 text-xs font-extrabold text-slate-950 active:scale-95"
         >
           PASSE
         </button>
@@ -135,9 +148,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             onShootEnd();
           }}
           onPointerCancel={() => onShootEnd()}
-          className="col-span-2 flex h-14 items-center justify-center rounded-xl border-2 border-rose-300/70 bg-rose-600/85 px-4 text-xs font-extrabold tracking-wide text-white active:scale-95"
+          className="flex h-14 w-14 items-center justify-center rounded-xl border-2 border-rose-300/70 bg-rose-600/85 text-[10px] font-extrabold tracking-tight text-white active:scale-95"
         >
-          REMATE / CARRINHO
+          REMATE
         </button>
       </div>
     </div>

@@ -68,12 +68,15 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
   const touchMove = useRef({ x: 0, y: 0 });
   const touchSprint = useRef(false);
   const touchShootDown = useRef(false);
+  const shiftDownAt = useRef<number>(0);
+  const lastShiftTapAt = useRef<number>(0);
   const queuedActions = useRef({
     shootPressed: false,
     shootReleased: false,
     passPressed: false,
     throughPressed: false,
     switchPressed: false,
+    feintPressed: false,
   });
 
   // Initialize / Reset match engine
@@ -109,6 +112,7 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
         'KeyK',
         'KeyL',
         'KeyQ',
+        'KeyE',
         'ShiftLeft',
         'ShiftRight',
       ].includes(code);
@@ -138,6 +142,14 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
           queuedActions.current.throughPressed = true;
         } else if (e.code === 'KeyQ') {
           queuedActions.current.switchPressed = true;
+        } else if (e.code === 'KeyE') {
+          queuedActions.current.feintPressed = true;
+        } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+          const now = performance.now();
+          if (now - lastShiftTapAt.current < 320) {
+            queuedActions.current.feintPressed = true;
+          }
+          shiftDownAt.current = now;
         }
       }
       keysDown.current.add(e.code);
@@ -146,6 +158,13 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space' || e.code === 'KeyJ') {
         queuedActions.current.shootReleased = true;
+      } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        const now = performance.now();
+        const heldMs = now - shiftDownAt.current;
+        if (heldMs > 0 && heldMs < 210) {
+          queuedActions.current.feintPressed = true;
+        }
+        lastShiftTapAt.current = now;
       }
       keysDown.current.delete(e.code);
     };
@@ -202,6 +221,7 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
             throughPressed: queuedActions.current.throughPressed,
             sprintDown: kd.has('ShiftLeft') || kd.has('ShiftRight') || touchSprint.current,
             switchPressed: queuedActions.current.switchPressed,
+            feintPressed: queuedActions.current.feintPressed,
           };
 
           queuedActions.current = {
@@ -210,6 +230,7 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
             passPressed: false,
             throughPressed: false,
             switchPressed: false,
+            feintPressed: false,
           };
 
           eng.update(dt, input, viewW);
@@ -371,8 +392,8 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
             </div>
             <span className="hidden lg:inline text-[11px] text-slate-400">
               {careerContext?.kind === 'player'
-                ? 'WASD mover · Espaço/J rematar · K passe / pedir passe · L enfiada/carrinho · Shift sprint'
-                : 'WASD/Setas mover · Espaço/J rematar · K passe · L enfiada/carrinho · Q trocar · Shift sprint'}
+                ? 'WASD mover · Espaço/J rematar · K pedir passe · L enfiada/carrinho · E finta · Shift sprint'
+                : 'WASD/Setas mover · Espaço/J rematar · K passe · L enfiada/carrinho · E finta · Q trocar · Shift sprint'}
             </span>
           </div>
         )}
@@ -455,6 +476,7 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
                 <div className="flex justify-between"><span>Rematar (segurar) / Carrinho</span><span className="font-mono-num text-white">Espaço / J</span></div>
                 <div className="flex justify-between"><span>Passe rápido</span><span className="font-mono-num text-white">K</span></div>
                 <div className="flex justify-between"><span>Enfiada / Carrinho</span><span className="font-mono-num text-white">L</span></div>
+                <div className="flex justify-between"><span>Finta / Corte Rápido</span><span className="font-mono-num text-white">E / Toque Shift</span></div>
                 <div className="flex justify-between"><span>Sprint</span><span className="font-mono-num text-white">Shift</span></div>
                 <div className="flex justify-between"><span>Trocar jogador</span><span className="font-mono-num text-white">Q</span></div>
               </div>
@@ -595,6 +617,10 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
           onSwitch={() => {
             sound.unlock();
             queuedActions.current.switchPressed = true;
+          }}
+          onFeint={() => {
+            sound.unlock();
+            queuedActions.current.feintPressed = true;
           }}
         />
       )}

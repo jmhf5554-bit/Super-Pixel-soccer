@@ -10,6 +10,7 @@ import {
   ManagerCareerState,
   ManagerTactic,
   MarketPlayer,
+  MatchChallenge,
   PlayerAppearance,
   PlayerAttributes,
   PlayerCareerProfile,
@@ -425,6 +426,7 @@ export function createNewPlayerCareer(params: {
     seasonGoals: 0,
     seasonAssists: 0,
     seasonTackles: 0,
+    seasonDribbles: 0,
     seasonRatings: [],
     trophies: [],
     news: [
@@ -441,10 +443,36 @@ export function createNewPlayerCareer(params: {
     ],
     seasonComplete: false,
     transferOffers: [],
+    currentChallenge: generateMatchChallenge(params.position, 0),
   };
 
   savePlayerCareer(state);
   return state;
+}
+
+export function generateMatchChallenge(pos: CareerPosition, seed: number): MatchChallenge {
+  const pool: Record<CareerPosition, MatchChallenge[]> = {
+    FWD: [
+      { id: 'ch_f1', label: 'Marcar pelo menos 1 gol', type: 'goals', target: 1, rewardXp: 50 },
+      { id: 'ch_f2', label: 'Aplicar 1 drible certo (Finta E)', type: 'dribbles', target: 1, rewardXp: 45 },
+      { id: 'ch_f3', label: 'Terminar com nota 7.4+', type: 'rating', target: 7.4, rewardXp: 50 },
+      { id: 'ch_f4', label: 'Participar de gol (Gol ou Assistência)', type: 'goal_or_assist', target: 1, rewardXp: 45 },
+    ],
+    MID: [
+      { id: 'ch_m1', label: 'Dar 1 assistência para gol', type: 'assists', target: 1, rewardXp: 50 },
+      { id: 'ch_m2', label: 'Aplicar 1 drible certo (Finta E)', type: 'dribbles', target: 1, rewardXp: 45 },
+      { id: 'ch_m3', label: 'Participar de gol (Gol ou Assistência)', type: 'goal_or_assist', target: 1, rewardXp: 45 },
+      { id: 'ch_m4', label: 'Terminar com nota 7.4+', type: 'rating', target: 7.4, rewardXp: 50 },
+    ],
+    DEF: [
+      { id: 'ch_d1', label: 'Fazer 1 desarme limpo', type: 'tackles', target: 1, rewardXp: 50 },
+      { id: 'ch_d2', label: 'Terminar com nota 7.2+', type: 'rating', target: 7.2, rewardXp: 50 },
+      { id: 'ch_d3', label: 'Sair jogando com 1 drible certo', type: 'dribbles', target: 1, rewardXp: 45 },
+      { id: 'ch_d4', label: 'Contribuir com 1 gol ou assistência', type: 'goal_or_assist', target: 1, rewardXp: 55 },
+    ],
+  };
+  const list = pool[pos];
+  return list[seed % list.length];
 }
 
 export function getUpgradeCost(currentVal: number): number {
@@ -549,18 +577,35 @@ export function resolvePlayerCareerMatch(
     goals: Math.min(result.homeScore, Math.random() < 0.65 ? 1 : 0),
     assists: Math.random() < 0.45 ? 1 : 0,
     tackles: 1 + Math.floor(Math.random() * 2),
+    dribbles: Math.random() < 0.55 ? 1 : 0,
     passes: 5,
     shots: 2,
     rating: teamWon ? 7.4 : teamDrew ? 6.8 : 6.2,
   };
+
+  const ch = state.currentChallenge ?? generateMatchChallenge(state.profile.position, state.currentFixtureIndex);
+  const challengeCompleted =
+    ch.type === 'goals'
+      ? perf.goals >= ch.target
+      : ch.type === 'assists'
+      ? perf.assists >= ch.target
+      : ch.type === 'dribbles'
+      ? perf.dribbles >= ch.target
+      : ch.type === 'tackles'
+      ? perf.tackles >= ch.target
+      : ch.type === 'rating'
+      ? perf.rating >= ch.target
+      : perf.goals + perf.assists >= ch.target;
 
   const xpEarned = Math.round(
     25 +
       perf.goals * 40 +
       perf.assists * 28 +
       perf.tackles * 14 +
+      perf.dribbles * 22 +
       perf.rating * 6 +
-      (teamWon ? 25 : teamDrew ? 10 : 0)
+      (teamWon ? 25 : teamDrew ? 10 : 0) +
+      (challengeCompleted ? ch.rewardXp : 0)
   );
 
   const updatedFixtures = state.fixtures.map((f, i) =>
@@ -702,11 +747,13 @@ export function resolvePlayerCareerMatch(
     seasonGoals: state.seasonGoals + perf.goals,
     seasonAssists: state.seasonAssists + perf.assists,
     seasonTackles: state.seasonTackles + perf.tackles,
+    seasonDribbles: (state.seasonDribbles ?? 0) + perf.dribbles,
     seasonRatings: nextSeasonRatings,
     trophies: nextTrophies,
     news: [...nextNews, ...state.news].slice(0, 8),
     seasonComplete: seasonDone,
     transferOffers: offers,
+    currentChallenge: seasonDone ? undefined : generateMatchChallenge(state.profile.position, nextIdx + state.season * 3),
     lastMatchSummary: {
       opponentId: oppId,
       homeScore: result.homeScore,
@@ -714,8 +761,11 @@ export function resolvePlayerCareerMatch(
       goals: perf.goals,
       assists: perf.assists,
       tackles: perf.tackles,
+      dribbles: perf.dribbles,
       rating: perf.rating,
       xpEarned,
+      challengeLabel: ch.label,
+      challengeCompleted,
     },
   };
 
@@ -744,9 +794,11 @@ export function startNextPlayerSeason(
     seasonGoals: 0,
     seasonAssists: 0,
     seasonTackles: 0,
+    seasonDribbles: 0,
     seasonRatings: [],
     seasonComplete: false,
     transferOffers: [],
+    currentChallenge: generateMatchChallenge(state.profile.position, state.season + 1),
     lastMatchSummary: undefined,
     news: [
       {
