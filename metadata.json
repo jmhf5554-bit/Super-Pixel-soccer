@@ -1,0 +1,6 @@
+{
+  "name": "Super Pixel Futebol 5v5",
+  "description": "Jogo de futebol arcade 5v5 em pixel art com clubes do Brasileirão, La Liga e Premier League, modo Partida Rápida, Mata-Mata e Duelo 1v1.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
