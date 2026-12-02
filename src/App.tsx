@@ -1,20 +1,34 @@
 import { useMemo, useState } from 'react';
-import { Play, Shield, Swords, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { Briefcase, Play, Shield, Swords, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { BracketView } from './components/BracketView';
+import { CareerHubView } from './components/CareerHubView';
+import { CareerSetupView } from './components/CareerSetupView';
 import { ClubJerseyIcon } from './components/ClubJerseyIcon';
 import { MatchCanvas } from './components/MatchCanvas';
 import { sound } from './game/audio';
+import {
+  loadManagerCareer,
+  loadPlayerCareer,
+  resolveManagerCareerMatch,
+  resolvePlayerCareerMatch,
+  simulateQuickMatchScore,
+} from './game/career';
 import { CLUBS, LEAGUES, getClubById } from './game/clubs';
 import {
   BracketMatch,
+  CareerFixture,
+  CareerMatchContext,
   Club,
   Difficulty,
   LeagueId,
+  ManagerCareerState,
   MatchMode,
+  PlayerCareerState,
+  PlayerMatchPerformance,
   TournamentState,
 } from './game/types';
 
-type ScreenState = 'MENU' | 'BRACKET' | 'PLAYING';
+type ScreenState = 'MENU' | 'BRACKET' | 'CAREER_SETUP' | 'CAREER_HUB' | 'PLAYING';
 
 function shuffleArray<T>(arr: T[]): T[] {
   const copy = [...arr];
@@ -99,6 +113,12 @@ export default function App() {
   const [muted, setMuted] = useState<boolean>(sound.muted);
 
   const [tournament, setTournament] = useState<TournamentState | null>(null);
+
+  // Career slots (independent localStorage slots)
+  const [playerCareer, setPlayerCareer] = useState<PlayerCareerState | null>(() => loadPlayerCareer());
+  const [managerCareer, setManagerCareer] = useState<ManagerCareerState | null>(() => loadManagerCareer());
+  const [activeCareerKind, setActiveCareerKind] = useState<'player' | 'manager' | null>(null);
+  const [activeCareerFixture, setActiveCareerFixture] = useState<CareerFixture | null>(null);
 
   const homeClub = useMemo(() => getClubById(homeClubId), [homeClubId]);
   const awayClub = useMemo(() => getClubById(awayClubId), [awayClubId]);
@@ -220,10 +240,95 @@ export default function App() {
     setScreen('BRACKET');
   };
 
+  const handleCareerMatchFinish = (result: {
+    homeScore: number;
+    awayScore: number;
+    penHome?: number;
+    penAway?: number;
+    playerPerf?: PlayerMatchPerformance;
+  }) => {
+    if (activeCareerKind === 'player' && playerCareer) {
+      setPlayerCareer(resolvePlayerCareerMatch(playerCareer, result));
+    } else if (activeCareerKind === 'manager' && managerCareer) {
+      setManagerCareer(resolveManagerCareerMatch(managerCareer, result));
+    }
+    setActiveCareerFixture(null);
+    setScreen('CAREER_HUB');
+  };
+
+  const handleSimulateCareerFixture = (fixture: CareerFixture) => {
+    if (activeCareerKind === 'player' && playerCareer) {
+      const playerIsHome = fixture.homeClubId === playerCareer.clubId;
+      const myClub = getClubById(playerCareer.clubId);
+      const oppClub = getClubById(playerIsHome ? fixture.awayClubId : fixture.homeClubId);
+      const sim = simulateQuickMatchScore(myClub, oppClub, fixture.competition === 'cup');
+      setPlayerCareer(resolvePlayerCareerMatch(playerCareer, sim));
+    } else if (activeCareerKind === 'manager' && managerCareer) {
+      const playerIsHome = fixture.homeClubId === managerCareer.clubId;
+      const myClub = getClubById(managerCareer.clubId);
+      const oppClub = getClubById(playerIsHome ? fixture.awayClubId : fixture.homeClubId);
+      const sim = simulateQuickMatchScore(myClub, oppClub, fixture.competition === 'cup');
+      setManagerCareer(resolveManagerCareerMatch(managerCareer, sim));
+    }
+  };
+
+  const activeCareerContext: CareerMatchContext | undefined = useMemo(() => {
+    if (!activeCareerFixture) return undefined;
+    if (activeCareerKind === 'player' && playerCareer) {
+      return {
+        kind: 'player',
+        lockedPosition: playerCareer.profile.position,
+        customPlayer: {
+          name: playerCareer.profile.name,
+          number: playerCareer.profile.number,
+          appearance: playerCareer.profile.appearance,
+          attributes: playerCareer.profile.attributes,
+        },
+      };
+    }
+    if (activeCareerKind === 'manager' && managerCareer) {
+      const starters = managerCareer.squad.filter((s) => s.starter);
+      const avgOvr =
+        starters.reduce((sum, s) => sum + s.overall, 0) / Math.max(1, starters.length);
+      const avgEnergy =
+        starters.reduce((sum, s) => sum + s.energy, 0) / Math.max(1, starters.length);
+      const avgMorale =
+        starters.reduce((sum, s) => sum + s.morale, 0) / Math.max(1, starters.length);
+      const clubBase = getClubById(managerCareer.clubId).rating;
+      return {
+        kind: 'manager',
+        tactic: managerCareer.tactic,
+        teamRatingBoost: avgOvr - clubBase + (avgMorale - 75) * 0.1,
+        teamStaminaFactor: avgEnergy / 100,
+        customHomeSquad: starters.map((s) => ({
+          role: s.role,
+          number: s.number,
+          overall: s.overall,
+          energy: s.energy,
+          appearance: s.appearance,
+        })),
+      };
+    }
+    return undefined;
+  }, [activeCareerFixture, activeCareerKind, playerCareer, managerCareer]);
+
   if (screen === 'PLAYING') {
     let matchHome = homeClub;
     let matchAway = awayClub;
-    if (mode === 'knockout' && tournament?.currentMatchId) {
+    let matchMode: MatchMode = mode;
+
+    if (activeCareerFixture && activeCareerKind) {
+      const myClubId =
+        activeCareerKind === 'player' ? playerCareer?.clubId : managerCareer?.clubId;
+      const myClub = getClubById(myClubId ?? homeClub.id);
+      const oppId =
+        activeCareerFixture.homeClubId === myClub.id
+          ? activeCareerFixture.awayClubId
+          : activeCareerFixture.homeClubId;
+      matchHome = myClub;
+      matchAway = getClubById(oppId);
+      matchMode = activeCareerFixture.competition === 'cup' ? 'knockout' : 'quick5v5';
+    } else if (mode === 'knockout' && tournament?.currentMatchId) {
       const m = tournament.matches.find((bm) => bm.id === tournament.currentMatchId);
       if (m?.home && m?.away) {
         const playerIsHome = m.home.id === tournament.playerClubId;
@@ -236,11 +341,87 @@ export default function App() {
       <MatchCanvas
         homeClub={matchHome}
         awayClub={matchAway}
-        mode={mode}
+        mode={matchMode}
         difficulty={difficulty}
         durationSec={durationSec}
-        onExit={() => setScreen(mode === 'knockout' && tournament ? 'BRACKET' : 'MENU')}
-        onMatchFinish={mode === 'knockout' ? handleBracketMatchFinish : undefined}
+        careerContext={activeCareerContext}
+        onExit={() => {
+          if (activeCareerFixture) {
+            setActiveCareerFixture(null);
+            setScreen('CAREER_HUB');
+          } else {
+            setScreen(mode === 'knockout' && tournament ? 'BRACKET' : 'MENU');
+          }
+        }}
+        onMatchFinish={
+          activeCareerFixture
+            ? handleCareerMatchFinish
+            : mode === 'knockout'
+            ? handleBracketMatchFinish
+            : undefined
+        }
+      />
+    );
+  }
+
+  if (screen === 'CAREER_SETUP') {
+    return (
+      <CareerSetupView
+        existingPlayerCareer={playerCareer}
+        existingManagerCareer={managerCareer}
+        onContinuePlayer={(st) => {
+          setPlayerCareer(st);
+          setActiveCareerKind('player');
+          setScreen('CAREER_HUB');
+        }}
+        onContinueManager={(st) => {
+          setManagerCareer(st);
+          setActiveCareerKind('manager');
+          setScreen('CAREER_HUB');
+        }}
+        onBack={() => setScreen('MENU')}
+      />
+    );
+  }
+
+  if (screen === 'CAREER_HUB' && activeCareerKind === 'player' && playerCareer) {
+    return (
+      <CareerHubView
+        kind="player"
+        state={playerCareer}
+        difficulty={difficulty}
+        durationSec={durationSec}
+        onUpdateState={(next) => setPlayerCareer(next)}
+        onPlayMatch={(fix) => {
+          setActiveCareerFixture(fix);
+          setScreen('PLAYING');
+        }}
+        onSimulateMatch={handleSimulateCareerFixture}
+        onChangeDifficulty={setDifficulty}
+        onChangeDuration={setDurationSec}
+        onBackToMenu={() => setScreen('MENU')}
+        onSwitchCareer={() => setScreen('CAREER_SETUP')}
+      />
+    );
+  }
+
+  if (screen === 'CAREER_HUB' && activeCareerKind === 'manager' && managerCareer) {
+    return (
+      <CareerHubView
+        kind="manager"
+        state={managerCareer}
+        difficulty={difficulty}
+        durationSec={durationSec}
+        onUpdateState={(next) => setManagerCareer(next)}
+        onPlayMatch={(fix) => {
+          setActiveCareerFixture(fix);
+          setScreen('PLAYING');
+        }}
+        onSimulateMatch={handleSimulateCareerFixture}
+        onChangeDifficulty={setDifficulty}
+        onChangeDuration={setDurationSec}
+        onBackToMenu={() => setScreen('MENU')}
+        onSwitchCareer={() => setScreen('CAREER_SETUP')}
       />
     );
   }
@@ -359,6 +540,29 @@ export default function App() {
                       <div className="text-xs text-slate-400">1 avançado + guarda-redes</div>
                     </div>
                   </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.unlock();
+                    sound.click();
+                    setScreen('CAREER_SETUP');
+                  }}
+                  className="flex items-center justify-between rounded-lg border border-lime-500/40 bg-gradient-to-r from-lime-500/15 to-amber-400/10 px-3.5 py-2.5 text-left transition-colors hover:border-lime-400"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Briefcase className="h-4 w-4 text-lime-400 shrink-0" />
+                    <div>
+                      <div className="text-sm font-bold text-white">Modo Carreira</div>
+                      <div className="text-xs text-slate-300">Jogador (Estrelato) ou Treinador</div>
+                    </div>
+                  </div>
+                  {(playerCareer || managerCareer) && (
+                    <span className="rounded bg-lime-500/20 px-2 py-0.5 text-[10px] font-extrabold text-lime-300">
+                      SALVO
+                    </span>
+                  )}
                 </button>
               </div>
 

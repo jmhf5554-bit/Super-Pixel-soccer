@@ -171,3 +171,199 @@ export interface TournamentState {
   currentMatchId: string | null;
   championId: string | null;
 }
+
+export type CareerPosition = 'FWD' | 'MID' | 'DEF';
+
+export type ManagerTactic = 'balanced' | 'attack' | 'counter' | 'press';
+
+export interface PlayerAttributes {
+  speed: number;      // 50 - 99
+  shooting: number;   // 50 - 99
+  passing: number;    // 50 - 99
+  dribbling: number;  // 50 - 99
+  stamina: number;    // 50 - 99
+}
+
+export interface PlayerAppearance {
+  skinColor: string;
+  hairColor: string;
+  hairStyle: HairStyle;
+  hasBeard: boolean;
+}
+
+export interface PlayerCareerProfile {
+  name: string;
+  position: CareerPosition;
+  number: number;
+  appearance: PlayerAppearance;
+  attributes: PlayerAttributes;
+  overall: number;
+  xp: number;
+  level: number;
+  starterStatus: 'Reserva' | 'Titular' | 'Craque';
+  careerGoals: number;
+  careerAssists: number;
+  careerMatches: number;
+  avgRating: number;
+}
+
+export interface LeagueStandingRow {
+  clubId: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  gf: number;
+  ga: number;
+  points: number;
+}
+
+export interface CareerFixture {
+  id: string;
+  round: number;
+  competition: 'league' | 'cup';
+  cupStage?: 'QF' | 'SF' | 'F';
+  homeClubId: string;
+  awayClubId: string;
+  played: boolean;
+  homeScore?: number;
+  awayScore?: number;
+  penHome?: number;
+  penAway?: number;
+}
+
+export interface TransferOffer {
+  id: string;
+  clubId: string;
+  roleLabel: string;
+  salaryBonus: string;
+  reason: string;
+}
+
+export interface SeasonNewsItem {
+  id: string;
+  title: string;
+  tag: 'TRANSFERÊNCIA' | 'DESTAQUE' | 'LIGA' | 'COPA' | 'CLUBE';
+}
+
+export interface TrophyRecord {
+  season: number;
+  title: string;
+  clubId: string;
+  competition: 'league' | 'cup';
+}
+
+export interface PlayerCareerState {
+  version: 1;
+  profile: PlayerCareerProfile;
+  clubId: string;
+  leagueId: LeagueId;
+  season: number;
+  currentFixtureIndex: number;
+  fixtures: CareerFixture[];
+  standings: LeagueStandingRow[];
+  cupMatches: BracketMatch[];
+  seasonGoals: number;
+  seasonAssists: number;
+  seasonTackles: number;
+  seasonRatings: number[];
+  trophies: TrophyRecord[];
+  news: SeasonNewsItem[];
+  seasonComplete: boolean;
+  transferOffers: TransferOffer[];
+  lastMatchSummary?: {
+    opponentId: string;
+    homeScore: number;
+    awayScore: number;
+    goals: number;
+    assists: number;
+    tackles: number;
+    rating: number;
+    xpEarned: number;
+  };
+}
+
+export interface SquadMember {
+  id: string;
+  name: string;
+  role: PlayerRole;
+  number: number;
+  overall: number;
+  energy: number; // 0 - 100
+  morale: number; // 0 - 100
+  valueM: number; // Transfer value in M
+  starter: boolean;
+  appearance: PlayerAppearance;
+}
+
+export interface MarketPlayer {
+  id: string;
+  name: string;
+  role: PlayerRole;
+  overall: number;
+  priceM: number;
+  age: number;
+  appearance: PlayerAppearance;
+}
+
+export interface ManagerCareerState {
+  version: 1;
+  managerName: string;
+  clubId: string;
+  leagueId: LeagueId;
+  season: number;
+  budgetM: number;
+  tactic: ManagerTactic;
+  squad: SquadMember[];
+  market: MarketPlayer[];
+  currentFixtureIndex: number;
+  fixtures: CareerFixture[];
+  standings: LeagueStandingRow[];
+  cupMatches: BracketMatch[];
+  trophies: TrophyRecord[];
+  news: SeasonNewsItem[];
+  objectiveText: string;
+  objectiveTargetPos: number;
+  objectiveCompleted: boolean;
+  seasonComplete: boolean;
+  lastMatchSummary?: {
+    opponentId: string;
+    homeScore: number;
+    awayScore: number;
+    budgetEarnedM: number;
+    competition: 'league' | 'cup';
+  };
+}
+
+export interface PlayerMatchPerformance {
+  goals: number;
+  assists: number;
+  tackles: number;
+  passes: number;
+  shots: number;
+  rating: number;
+}
+
+export interface CareerMatchContext {
+  kind: 'player' | 'manager';
+  // Player Career fields
+  lockedPosition?: CareerPosition;
+  customPlayer?: {
+    name: string;
+    number: number;
+    appearance: PlayerAppearance;
+    attributes: PlayerAttributes;
+  };
+  // Manager Career fields
+  tactic?: ManagerTactic;
+  teamRatingBoost?: number; // Derived from squad overall/morale/energy
+  teamStaminaFactor?: number;
+  customHomeSquad?: Array<{
+    role: PlayerRole;
+    number: number;
+    overall: number;
+    energy: number;
+    appearance: PlayerAppearance;
+  }>;
+}
+

@@ -4,7 +4,15 @@ import { sound } from '../game/audio';
 import { LOGICAL_VIEW_HEIGHT } from '../game/constants';
 import { FootballEngine } from '../game/engine';
 import { renderGame } from '../game/renderer';
-import { Club, Difficulty, HudSnapshot, InputState, MatchMode } from '../game/types';
+import {
+  CareerMatchContext,
+  Club,
+  Difficulty,
+  HudSnapshot,
+  InputState,
+  MatchMode,
+  PlayerMatchPerformance,
+} from '../game/types';
 import { ClubJerseyIcon } from './ClubJerseyIcon';
 import { TouchControls } from './TouchControls';
 
@@ -14,12 +22,14 @@ interface MatchCanvasProps {
   mode: MatchMode;
   difficulty: Difficulty;
   durationSec: number;
+  careerContext?: CareerMatchContext;
   onExit: () => void;
   onMatchFinish?: (result: {
     homeScore: number;
     awayScore: number;
     penHome?: number;
     penAway?: number;
+    playerPerf?: PlayerMatchPerformance;
   }) => void;
 }
 
@@ -35,6 +45,7 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
   mode,
   difficulty,
   durationSec,
+  careerContext,
   onExit,
   onMatchFinish,
 }) => {
@@ -68,7 +79,7 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
   // Initialize / Reset match engine
   const startNewEngine = () => {
     sound.unlock();
-    const eng = new FootballEngine(homeClub, awayClub, mode, difficulty, durationSec);
+    const eng = new FootballEngine(homeClub, awayClub, mode, difficulty, durationSec, careerContext);
     engineRef.current = eng;
     reportedResultRef.current = false;
     setPaused(false);
@@ -79,7 +90,7 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
   useEffect(() => {
     startNewEngine();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [homeClub.id, awayClub.id, mode, difficulty, durationSec]);
+  }, [homeClub.id, awayClub.id, mode, difficulty, durationSec, careerContext]);
 
   // Keyboard bindings
   useEffect(() => {
@@ -243,11 +254,14 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
       reportedResultRef.current = true;
       const penHome = hud.penalty ? hud.penalty.homeResults.filter((r) => r === 'goal').length : undefined;
       const penAway = hud.penalty ? hud.penalty.awayResults.filter((r) => r === 'goal').length : undefined;
+      const playerPerf =
+        careerContext?.kind === 'player' ? engineRef.current?.getPlayerMatchPerformance() : undefined;
       onMatchFinish({
         homeScore: hud.homeScore,
         awayScore: hud.awayScore,
         penHome,
         penAway,
+        playerPerf,
       });
     } else {
       onExit();
@@ -356,7 +370,9 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
               </div>
             </div>
             <span className="hidden lg:inline text-[11px] text-slate-400">
-              WASD/Setas mover · Espaço/J rematar · K passe · L enfiada/carrinho · Q trocar · Shift sprint
+              {careerContext?.kind === 'player'
+                ? 'WASD mover · Espaço/J rematar · K passe / pedir passe · L enfiada/carrinho · Shift sprint'
+                : 'WASD/Setas mover · Espaço/J rematar · K passe · L enfiada/carrinho · Q trocar · Shift sprint'}
             </span>
           </div>
         )}
@@ -523,7 +539,7 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
               </div>
 
               <div className="mt-5 flex flex-col gap-2 sm:flex-row">
-                {mode !== 'knockout' && (
+                {mode !== 'knockout' && !careerContext && (
                   <button
                     type="button"
                     onClick={startNewEngine}
@@ -538,7 +554,11 @@ export const MatchCanvas: React.FC<MatchCanvasProps> = ({
                   onClick={handleCompleteContinue}
                   className="flex-1 rounded-lg bg-lime-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 hover:bg-lime-400"
                 >
-                  {mode === 'knockout' ? 'Avançar na Chave' : 'Escolher Equipas'}
+                  {careerContext
+                    ? 'Continuar Carreira'
+                    : mode === 'knockout'
+                    ? 'Avançar na Chave'
+                    : 'Escolher Equipas'}
                 </button>
               </div>
             </div>
