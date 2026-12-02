@@ -76,6 +76,8 @@ export class FootballEngine {
 
   public penalty: PenaltyState | null = null;
   private kickoffTeam: 'home' | 'away' = 'home';
+  private ballCurveX = 0;
+  private ballCurveY = 0;
 
   constructor(
     homeClub: Club,
@@ -217,6 +219,8 @@ export class FootballEngine {
   private resetForKickoff(receivingTeam: 'home' | 'away') {
     this.kickoffTeam = receivingTeam;
     this.ball = this.createInitialBall();
+    this.ballCurveX = 0;
+    this.ballCurveY = 0;
     this.isChargingShot = false;
     this.shotPower = 0;
 
@@ -375,9 +379,11 @@ export class FootballEngine {
       else this.stats.awayPossessionTicks++;
     }
 
-    // Handle player switching (Q)
+    // Handle player switching (Q) or smart auto-assist switch on loose ball
     if (input.switchPressed) {
       this.switchControlledPlayer();
+    } else if (!owner || owner.team !== 'home') {
+      this.autoSwitchToClosestIfNeeded();
     }
 
     this.updateHumanPlayer(safeDt, input);
@@ -392,13 +398,39 @@ export class FootballEngine {
     return this.players.find((p) => p.id === this.ball.ownerId) ?? null;
   }
 
-  private switchControlledPlayer() {
-    const candidates = this.players.filter((p) => p.team === 'home' && p.role !== 'GK');
+  private autoSwitchToClosestIfNeeded() {
+    if (this.mode === 'duel1v1') return;
+    const current = this.players.find((p) => p.id === this.controlledId);
+    if (!current || current.slideTimer > 0) return;
+
+    const candidates = this.players.filter((p) => p.team === 'home' && p.role !== 'GK' && p.stunTimer <= 0);
     if (candidates.length <= 1) return;
 
     candidates.sort(
       (a, b) => dist(a.x, a.y, this.ball.x, this.ball.y) - dist(b.x, b.y, this.ball.x, this.ball.y)
     );
+    const closest = candidates[0];
+    const dClosest = dist(closest.x, closest.y, this.ball.x, this.ball.y);
+    const dCurrent = dist(current.x, current.y, this.ball.x, this.ball.y);
+
+    // Fluid auto-switch when another teammate is clearly closer to a loose/defended ball
+    if (closest.id !== current.id && dClosest < 28 && dCurrent > 68) {
+      this.controlledId = closest.id;
+      this.isChargingShot = false;
+      this.shotPower = 0;
+    }
+  }
+
+  private switchControlledPlayer() {
+    const candidates = this.players.filter((p) => p.team === 'home' && p.role !== 'GK');
+    if (candidates.length <= 1) return;
+
+    // Prioritize teammates near the ball or goal-side of the ball
+    candidates.sort((a, b) => {
+      const scoreA = dist(a.x, a.y, this.ball.x, this.ball.y) - (a.y > this.ball.y ? 14 : 0);
+      const scoreB = dist(b.x, b.y, this.ball.x, this.ball.y) - (b.y > this.ball.y ? 14 : 0);
+      return scoreA - scoreB;
+    });
     const next = candidates[0].id === this.controlledId ? candidates[1] : candidates[0];
     this.controlledId = next.id;
     this.isChargingShot = false;
@@ -422,13 +454,14 @@ export class FootballEngine {
 
     const hasBall = this.ball.ownerId === player.id;
 
-    // Movement & Sprint
+    // Movement & Sprint with crisp acceleration
     if (player.stunTimer > 0) {
-      player.vx *= 0.85;
-      player.vy *= 0.85;
+      player.vx *= Math.pow(0.84, dt * 60);
+      player.vy *= Math.pow(0.84, dt * 60);
     } else if (player.slideTimer > 0) {
-      player.vx = player.slideDirX * 225;
-      player.vy = player.slideDirY * 225;
+      const slideDecay = 0.72 + (player.slideTimer / 0.26) * 0.28;
+      player.vx = player.slideDirX * 245 * slideDecay;
+      player.vy = player.slideDirY * 245 * slideDecay;
       if (Math.random() < 0.45) {
         this.spawnDust(player.x, player.y, '#84cc16');
       }
@@ -438,24 +471,28 @@ export class FootballEngine {
       const nx = mag > 0.05 ? input.moveX / Math.max(1, mag) : 0;
       const ny = mag > 0.05 ? input.moveY / Math.max(1, mag) : 0;
 
-      const sprinting = input.sprintDown && player.stamina > 4 && mag > 0.1;
+      const sprinting = input.sprintDown && player.stamina > 3 && mag > 0.1;
       if (sprinting) {
-        player.stamina = Math.max(0, player.stamina - dt * 34);
+        player.stamina = Math.max(0, player.stamina - dt * 30);
       } else {
-        player.stamina = Math.min(100, player.stamina + dt * 22);
+        player.stamina = Math.min(100, player.stamina + dt * 28);
       }
 
-      const dribbleFactor = hasBall ? 0.93 : 1.0;
-      const sprintMult = sprinting ? 1.32 : 1.0;
-      const moveSpeed = player.speed * dribbleFactor * sprintMult;
+      const dribbleFactor = hasBall ? 0.96 : 1.0;
+      const sprintMult = sprinting ? 1.36 : 1.0;
+      const targetSpeed = player.speed * dribbleFactor * sprintMult;
+      const targetVx = nx * targetSpeed;
+      const targetVy = ny * targetSpeed;
 
-      player.vx = nx * moveSpeed;
-      player.vy = ny * moveSpeed;
+      // Responsive arcade acceleration (instant yet smooth)
+      const accel = mag > 0.05 ? 1 - Math.pow(0.0005, dt) : 1 - Math.pow(0.0002, dt);
+      player.vx += (targetVx - player.vx) * accel;
+      player.vy += (targetVy - player.vy) * accel;
 
       if (mag > 0.12) {
         player.dirX = nx;
         player.dirY = ny;
-        player.animFrame += dt * (sprinting ? 26 : 19);
+        player.animFrame += dt * (sprinting ? 27 : 20);
       }
     }
 
@@ -466,11 +503,14 @@ export class FootballEngine {
     // Actions with ball
     if (hasBall && player.stunTimer <= 0 && player.slideTimer <= 0) {
       if (input.shootDown) {
+        if (!this.isChargingShot) {
+          this.shotPower = 0.22;
+        }
         this.isChargingShot = true;
-        this.shotPower = Math.min(1, this.shotPower + dt * 1.45);
+        this.shotPower = Math.min(1, this.shotPower + dt * 1.85);
       }
       if (input.shootReleased && this.isChargingShot) {
-        this.executeShot(player, Math.max(0.25, this.shotPower), input.moveX, input.moveY);
+        this.executeShot(player, clamp(this.shotPower, 0.26, 1), input.moveX, input.moveY);
         this.isChargingShot = false;
         this.shotPower = 0;
       } else if (input.passPressed) {
@@ -487,11 +527,10 @@ export class FootballEngine {
         this.isChargingShot = false;
         this.shotPower = 0;
       }
-      // Defending actions: Carrinho (J/Espaço or L)
+      // Defending actions: Carrinho (J/Espaço or L) or quick switch (K)
       if ((input.shootPressed || input.throughPressed) && player.slideCooldown <= 0 && player.stunTimer <= 0) {
         this.startSlideTackle(player);
       } else if (input.passPressed) {
-        // K when defending also switches player smoothly if desired
         this.switchControlledPlayer();
       }
     }
@@ -500,11 +539,11 @@ export class FootballEngine {
   private startSlideTackle(player: Player) {
     let dx = player.dirX;
     let dy = player.dirY;
-    // Slight assist toward ball if close
+    // Smart lunge assist toward ball/carrier when within tackle range
     const dBall = dist(player.x, player.y, this.ball.x, this.ball.y);
-    if (dBall < 64) {
-      const bx = this.ball.x - player.x;
-      const by = this.ball.y - player.y;
+    if (dBall < 68) {
+      const bx = this.ball.x + this.ball.vx * 0.08 - player.x;
+      const by = this.ball.y + this.ball.vy * 0.08 - player.y;
       const bm = Math.hypot(bx, by) || 1;
       dx = bx / bm;
       dy = by / bm;
@@ -513,8 +552,8 @@ export class FootballEngine {
     }
     player.slideDirX = dx;
     player.slideDirY = dy;
-    player.slideTimer = 0.28;
-    player.slideCooldown = 0.72;
+    player.slideTimer = 0.26;
+    player.slideCooldown = 0.62;
     if (player.team === 'home') this.stats.homeTackles++;
     else this.stats.awayTackles++;
     sound.tackle();
@@ -523,18 +562,22 @@ export class FootballEngine {
   private checkSlideTackleSteal(tackler: Player) {
     const owner = this.getBallOwner();
     const d = dist(tackler.x, tackler.y, this.ball.x, this.ball.y);
-    if (d < 17 && (!owner || owner.team !== tackler.team)) {
+    if (d < 18 && (!owner || owner.team !== tackler.team)) {
       if (owner) {
-        owner.stunTimer = 0.55;
+        owner.stunTimer = 0.48;
         this.spawnDust(owner.x, owner.y, '#fef08a');
       }
+      // Clean tackle pushes ball slightly ahead in tackle direction so tackler can keep play flowing
       this.ball.ownerId = null;
-      this.ball.pickupCooldown = 0.14;
-      this.ball.vx = tackler.slideDirX * 155;
-      this.ball.vy = tackler.slideDirY * 155;
+      this.ball.pickupCooldown = 0.1;
+      this.ball.vx = tackler.slideDirX * 115;
+      this.ball.vy = tackler.slideDirY * 115;
+      this.ball.vz = 0;
+      this.ballCurveX = 0;
+      this.ballCurveY = 0;
       this.ball.lastTouchTeam = tackler.team;
       this.ball.lastTouchNumber = tackler.number;
-      sound.kick(0.35);
+      sound.kick(0.32);
     }
   }
 
@@ -548,15 +591,18 @@ export class FootballEngine {
 
     let aimX = gnx;
     let aimY = gny;
+    let curveInputX = 0;
 
     if (Math.hypot(moveX, moveY) > 0.15) {
       const mm = Math.hypot(moveX, moveY);
       const mx = moveX / mm;
       const my = moveY / mm;
-      // Blend player directional aim with goal direction (so lateral aim targets corners!)
-      if ((player.team === 'home' && my <= 0.35) || (player.team === 'away' && my >= -0.35)) {
-        aimX = gnx * 0.45 + mx * 0.75;
-        aimY = gny * 0.75 + my * 0.35;
+      // Blend player directional aim with goal direction so lateral input targets far/near corners cleanly
+      if ((player.team === 'home' && my <= 0.4) || (player.team === 'away' && my >= -0.4)) {
+        aimX = gnx * 0.42 + mx * 0.78;
+        aimY = gny * 0.76 + my * 0.34;
+        // Finesse curl bends back slightly toward the corner on angled shots
+        curveInputX = -mx * (32 + power * 58);
       } else {
         aimX = mx;
         aimY = my;
@@ -567,12 +613,14 @@ export class FootballEngine {
     aimX /= len;
     aimY /= len;
 
-    const speed = 245 + power * 215;
+    const speed = 265 + power * 215;
     this.ball.ownerId = null;
-    this.ball.pickupCooldown = 0.22;
+    this.ball.pickupCooldown = 0.18;
     this.ball.vx = aimX * speed;
     this.ball.vy = aimY * speed;
-    this.ball.vz = 28 + power * 82;
+    this.ball.vz = 22 + power * 76;
+    this.ballCurveX = curveInputX;
+    this.ballCurveY = 0;
     this.ball.lastTouchTeam = player.team;
     this.ball.lastTouchNumber = player.number;
     player.kickTimer = 0.22;
@@ -606,9 +654,16 @@ export class FootballEngine {
       const d = Math.hypot(dx, dy);
       if (d < 10) continue;
       const dot = (dx / d) * ax + (dy / d) * ay;
-      const forwardBonus = isThrough ? (player.team === 'home' ? -dy * 0.003 : dy * 0.003) : 0;
-      const rolePenalty = tm.role === 'GK' ? -0.45 : 0;
-      const score = dot * 2.1 - d * 0.002 + forwardBonus + rolePenalty;
+      const forwardBonus = isThrough ? (player.team === 'home' ? -dy * 0.0038 : dy * 0.0038) : 0;
+      const rolePenalty = tm.role === 'GK' ? -0.55 : 0;
+
+      // Prefer open teammates not tightly shadowed by an opponent
+      const nearestOppDist = this.players
+        .filter((o) => o.team !== player.team)
+        .reduce((minD, o) => Math.min(minD, dist(o.x, o.y, tm.x, tm.y)), 999);
+      const opennessBonus = clamp(nearestOppDist / 70, 0, 0.55);
+
+      const score = dot * 2.25 - d * 0.0018 + forwardBonus + rolePenalty + opennessBonus;
       if (score > bestScore) {
         bestScore = score;
         bestTarget = tm;
@@ -617,10 +672,11 @@ export class FootballEngine {
 
     if (!bestTarget) return;
 
-    const lead = isThrough ? 36 : 16;
-    const targetX = clamp(bestTarget.x + bestTarget.dirX * lead, 18, PITCH.width - 18);
+    const lead = isThrough ? 42 : 18;
+    const attackDirY = player.team === 'home' ? -1 : 1;
+    const targetX = clamp(bestTarget.x + bestTarget.vx * 0.18 + bestTarget.dirX * (lead * 0.45), 18, PITCH.width - 18);
     const targetY = clamp(
-      bestTarget.y + (isThrough ? (player.team === 'home' ? -34 : 34) : bestTarget.dirY * 10),
+      bestTarget.y + bestTarget.vy * 0.18 + (isThrough ? attackDirY * lead : bestTarget.dirY * 8),
       18,
       PITCH.height - 18
     );
@@ -629,14 +685,16 @@ export class FootballEngine {
     const dy = targetY - player.y;
     const d = Math.hypot(dx, dy) || 1;
     const passSpeed = isThrough
-      ? clamp(210 + d * 0.65, 240, 355)
-      : clamp(190 + d * 0.6, 210, 315);
+      ? clamp(235 + d * 0.68, 255, 375)
+      : clamp(210 + d * 0.62, 225, 335);
 
     this.ball.ownerId = null;
-    this.ball.pickupCooldown = 0.16;
+    this.ball.pickupCooldown = 0.12;
     this.ball.vx = (dx / d) * passSpeed;
     this.ball.vy = (dy / d) * passSpeed;
-    this.ball.vz = isThrough ? 34 : 10;
+    this.ball.vz = isThrough ? 24 : 4;
+    this.ballCurveX = 0;
+    this.ballCurveY = 0;
     this.ball.lastTouchTeam = player.team;
     this.ball.lastTouchNumber = player.number;
     player.kickTimer = 0.18;
@@ -652,26 +710,34 @@ export class FootballEngine {
     this.updatePlayersTimers(dt);
 
     const owner = this.getBallOwner();
-    const ballNormY = this.ball.y / PITCH.height;
 
-    // Pick closest AI presser per team
+    // Determine if human player is already pressing the ball so teammates don't swarm
+    const humanPlayer = this.players.find((p) => p.id === this.controlledId);
+    const humanDistToBall = humanPlayer ? dist(humanPlayer.x, humanPlayer.y, this.ball.x, this.ball.y) : 999;
+
     const closestHomeAI = this.findClosestAI('home');
     const closestAwayAI = this.findClosestAI('away');
+    const allowHomeAIPress =
+      !humanPlayer ||
+      (humanDistToBall > 58 &&
+        closestHomeAI != null &&
+        dist(closestHomeAI.x, closestHomeAI.y, this.ball.x, this.ball.y) < humanDistToBall - 18);
 
     for (const p of this.players) {
       if (p.id === this.controlledId) continue;
 
       if (p.stunTimer > 0) {
-        p.vx *= 0.85;
-        p.vy *= 0.85;
+        p.vx *= Math.pow(0.84, dt * 60);
+        p.vy *= Math.pow(0.84, dt * 60);
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         continue;
       }
 
       if (p.slideTimer > 0) {
-        p.vx = p.slideDirX * 215;
-        p.vy = p.slideDirY * 215;
+        const slideDecay = 0.72 + (p.slideTimer / 0.26) * 0.28;
+        p.vx = p.slideDirX * 230 * slideDecay;
+        p.vy = p.slideDirY * 230 * slideDecay;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         this.clampPlayerToBounds(p);
@@ -684,52 +750,108 @@ export class FootballEngine {
         continue;
       }
 
-      const isHome = p.team === 'home';
-      const teamHasBall = owner?.team === p.team;
-      const isPresser = (isHome ? closestHomeAI?.id : closestAwayAI?.id) === p.id;
-
       // If this AI owns the ball
       if (owner?.id === p.id) {
         this.updateBallCarrierAI(p, dt);
         continue;
       }
 
+      const isHome = p.team === 'home';
+      const teamHasBall = owner?.team === p.team;
+      const isPresser = isHome
+        ? allowHomeAIPress && closestHomeAI?.id === p.id
+        : closestAwayAI?.id === p.id;
+
       let targetX = p.homeX;
       let targetY = p.homeY;
 
       if (isPresser && (!owner || owner.team !== p.team)) {
-        // Press the ball or carrier
-        targetX = this.ball.x;
-        targetY = this.ball.y;
+        // Only the single closest player presses the ball / intercepts pass path
+        targetX = this.ball.x + this.ball.vx * 0.12;
+        targetY = this.ball.y + this.ball.vy * 0.12;
 
-        // Occasional clean tackle attempt if close to opponent carrier
+        // Smart clean slide tackle only from good angle & distance
         if (
           owner &&
           owner.team !== p.team &&
           p.slideCooldown <= 0 &&
           dist(p.x, p.y, owner.x, owner.y) < 30 &&
-          Math.random() < (this.difficulty === 'dificil' ? 0.045 : 0.022)
+          Math.random() < (this.difficulty === 'dificil' ? 0.045 : this.difficulty === 'facil' ? 0.012 : 0.025)
         ) {
           this.startSlideTackle(p);
         }
       } else {
-        // Tactical positioning relative to ball Y
-        const shiftY = (ballNormY - 0.5) * 185;
-        const attackBias = teamHasBall ? (isHome ? -55 : 55) : isHome ? 35 : -35;
-        targetY = clamp(p.homeY + shiftY + attackBias, 48, PITCH.height - 48);
+        // Role-specific tactical 5v5 positioning (no clumping!)
+        const attackDir = isHome ? -1 : 1;
+        const ballOnLeft = this.ball.x < PITCH.width * 0.5;
 
-        // Spread horizontally into passing lanes when team attacks
         if (teamHasBall) {
-          if (p.role === 'LM') targetX = PITCH.width * 0.2;
-          else if (p.role === 'RM') targetX = PITCH.width * 0.8;
-          else if (p.role === 'FWD') targetX = clamp(PITCH.width / 2 + (this.ball.x < PITCH.width / 2 ? 55 : -55), 85, PITCH.width - 85);
+          // Attacking phase: crisp passing triangles + overlapping wing runs
+          if (p.role === 'DEF') {
+            // Fixo stays as central safety outlet behind the ball
+            targetX = clamp(PITCH.width / 2 + (this.ball.x - PITCH.width / 2) * 0.28, 120, PITCH.width - 120);
+            targetY = clamp(this.ball.y - attackDir * 115, 130, PITCH.height - 130);
+          } else if (p.role === 'LM') {
+            // Left wing overlaps forward when ball is on right, or supports wide left
+            targetX = PITCH.width * 0.17;
+            targetY = clamp(this.ball.y + attackDir * (ballOnLeft ? 42 : 98), 64, PITCH.height - 64);
+          } else if (p.role === 'RM') {
+            // Right wing overlaps forward when ball is on left, or supports wide right
+            targetX = PITCH.width * 0.83;
+            targetY = clamp(this.ball.y + attackDir * (!ballOnLeft ? 42 : 98), 64, PITCH.height - 64);
+          } else {
+            // FWD (Pivô) pushes ahead into opposite channel from the ball carrier
+            targetX = clamp(
+              ballOnLeft ? PITCH.width * 0.64 : PITCH.width * 0.36,
+              105,
+              PITCH.width - 105
+            );
+            targetY = clamp(this.ball.y + attackDir * 125, 58, PITCH.height - 58);
+          }
         } else {
-          // Compact toward ball X slightly when defending
-          targetX = p.homeX * 0.65 + this.ball.x * 0.35;
+          // Defending phase: close passing lanes & protect own penalty box
+          const ownGoalY = isHome ? PITCH.height : 0;
+          const midY = this.ball.y * 0.6 + ownGoalY * 0.4;
+          if (p.role === 'DEF') {
+            // Fixo shields central channel in front of penalty box
+            targetX = clamp(PITCH.width / 2 + (this.ball.x - PITCH.width / 2) * 0.36, 135, PITCH.width - 135);
+            targetY = clamp(
+              isHome ? Math.max(PITCH.height - 185, midY + 48) : Math.min(185, midY - 48),
+              72,
+              PITCH.height - 72
+            );
+          } else if (p.role === 'LM') {
+            // Left ala closes left half-space / passing lane
+            targetX = clamp(PITCH.width * 0.24 + (this.ball.x - PITCH.width / 2) * 0.18, 56, PITCH.width * 0.48);
+            targetY = clamp(midY - attackDir * 15, 76, PITCH.height - 76);
+          } else if (p.role === 'RM') {
+            // Right ala closes right half-space / passing lane
+            targetX = clamp(PITCH.width * 0.76 + (this.ball.x - PITCH.width / 2) * 0.18, PITCH.width * 0.52, PITCH.width - 56);
+            targetY = clamp(midY - attackDir * 15, 76, PITCH.height - 76);
+          } else {
+            // FWD stays ready for counter-attack while cutting central back-pass lane
+            targetX = clamp(PITCH.width / 2 + (this.ball.x - PITCH.width / 2) * 0.3, 110, PITCH.width - 110);
+            targetY = clamp(this.ball.y - attackDir * 72, 115, PITCH.height - 115);
+          }
         }
       }
 
-      this.steerPlayerToward(p, targetX, targetY, dt, isPresser ? 0.96 : 0.84);
+      // Anti-clumping separation force from all teammates
+      let sepX = 0;
+      let sepY = 0;
+      for (const mate of this.players) {
+        if (mate.id === p.id || mate.team !== p.team || mate.role === 'GK') continue;
+        const dm = dist(p.x, p.y, mate.x, mate.y);
+        if (dm > 0.1 && dm < 54) {
+          const strength = (54 - dm) / 54;
+          sepX += ((p.x - mate.x) / dm) * strength * 48;
+          sepY += ((p.y - mate.y) / dm) * strength * 48;
+        }
+      }
+
+      const finalX = clamp(targetX + sepX, 24, PITCH.width - 24);
+      const finalY = clamp(targetY + sepY, 28, PITCH.height - 28);
+      this.steerPlayerToward(p, finalX, finalY, dt, isPresser ? 0.98 : 0.88);
     }
   }
 
@@ -751,82 +873,138 @@ export class FootballEngine {
   }
 
   private updateBallCarrierAI(p: Player, dt: number) {
-    const goalY = p.team === 'home' ? 0 : PITCH.height;
-    const goalX = PITCH.width / 2 + Math.sin(this.clockSeconds * 2 + p.number) * 24;
+    const isHome = p.team === 'home';
+    const goalY = isHome ? 0 : PITCH.height;
+    const attackDir = isHome ? -1 : 1;
     const dToGoal = dist(p.x, p.y, PITCH.width / 2, goalY);
 
     p.aiThinkTimer -= dt;
     if (p.aiThinkTimer <= 0) {
-      p.aiThinkTimer = this.difficulty === 'dificil' ? 0.22 : 0.36;
+      p.aiThinkTimer = this.difficulty === 'dificil' ? 0.2 : this.difficulty === 'facil' ? 0.38 : 0.28;
 
-      // Shoot if in range
-      if (dToGoal < 195 && (dToGoal < 125 || Math.random() < 0.48)) {
-        const power = clamp(0.55 + Math.random() * 0.4, 0.5, 0.95);
-        const cornerBias = (Math.random() - 0.5) * 0.5;
-        this.executeShot(p, power, cornerBias, p.team === 'home' ? -1 : 1);
+      // 1. Shoot if in good scoring range with reasonable angle
+      const angleX = Math.abs(p.x - PITCH.width / 2);
+      if (dToGoal < 200 && angleX < 145 && (dToGoal < 130 || Math.random() < 0.56)) {
+        const oppGK = this.players.find((o) => o.team !== p.team && o.role === 'GK');
+        // Aim away from the opponent goalkeeper's current side!
+        const targetCorner = oppGK && oppGK.x > PITCH.width / 2 ? -0.45 : 0.45;
+        const cornerNoise = (Math.random() - 0.5) * 0.25;
+        const power = clamp(0.6 + Math.random() * 0.35, 0.55, 0.95);
+        this.executeShot(p, power, targetCorner + cornerNoise, attackDir);
         return;
       }
 
-      // Check if pressured closely -> pass to open teammate
+      // 2. Look for an open forward/wing teammate making a better run or if pressured
       const nearestOpp = this.players
-        .filter((o) => o.team !== p.team)
+        .filter((o) => o.team !== p.team && o.role !== 'GK')
         .sort((a, b) => dist(a.x, a.y, p.x, p.y) - dist(b.x, b.y, p.x, p.y))[0];
+      const oppDist = nearestOpp ? dist(nearestOpp.x, nearestOpp.y, p.x, p.y) : 999;
 
-      if (nearestOpp && dist(nearestOpp.x, nearestOpp.y, p.x, p.y) < 42 && Math.random() < 0.72) {
-        this.executePass(p, Math.random() < 0.35, 0, p.team === 'home' ? -1 : 1);
+      const openForwardMate = this.players
+        .filter((m) => m.team === p.team && m.id !== p.id && m.role !== 'GK')
+        .find((m) => {
+          const ahead = isHome ? m.y < p.y - 35 : m.y > p.y + 35;
+          const space = this.players
+            .filter((o) => o.team !== p.team)
+            .every((o) => dist(o.x, o.y, m.x, m.y) > 42);
+          return ahead && space;
+        });
+
+      if (openForwardMate && (oppDist < 68 || Math.random() < 0.42)) {
+        const dx = openForwardMate.x - p.x;
+        const dy = openForwardMate.y - p.y;
+        this.executePass(p, Math.random() < 0.55, dx, dy);
+        return;
+      }
+
+      if (oppDist < 48 && Math.random() < 0.78) {
+        this.executePass(p, Math.random() < 0.3, 0, attackDir);
         return;
       }
     }
 
-    // Dribble toward opponent goal
-    this.steerPlayerToward(p, goalX, goalY, dt, 0.92);
+    // 3. Evasive dribble around nearby blocking defender toward goal
+    let dribbleX = PITCH.width / 2 + Math.sin(this.clockSeconds * 1.6 + p.number) * 32;
+    const blocker = this.players.find(
+      (o) =>
+        o.team !== p.team &&
+        o.role !== 'GK' &&
+        dist(o.x, o.y, p.x, p.y) < 55 &&
+        (isHome ? o.y < p.y : o.y > p.y)
+    );
+    if (blocker) {
+      dribbleX = blocker.x > p.x ? clamp(p.x - 65, 40, PITCH.width - 40) : clamp(p.x + 65, 40, PITCH.width - 40);
+    }
+
+    this.steerPlayerToward(p, dribbleX, goalY, dt, 0.94);
   }
 
   private updateGoalkeeperAI(gk: Player, dt: number) {
     const isHome = gk.team === 'home';
-    const baseGoalY = isHome ? PITCH.height - 16 : 16;
-    const goalHalf = PITCH.goalWidth / 2 - 6;
+    const baseGoalY = isHome ? PITCH.height - 14 : 14;
+    const goalHalf = PITCH.goalWidth / 2 - 5;
 
-    // If GK holds ball, distribute quickly to a teammate!
+    // Distribute quickly & smartly to the safest open teammate after a save
     if (this.ball.ownerId === gk.id) {
       gk.aiThinkTimer -= dt;
       if (gk.aiThinkTimer <= 0) {
-        this.executePass(gk, false, 0, isHome ? -1 : 1);
+        const teammates = this.players.filter((m) => m.team === gk.team && m.id !== gk.id);
+        let safest = teammates[0];
+        let bestOpenness = -1;
+        for (const m of teammates) {
+          const minOpp = this.players
+            .filter((o) => o.team !== gk.team)
+            .reduce((md, o) => Math.min(md, dist(o.x, o.y, m.x, m.y)), 999);
+          if (minOpp > bestOpenness) {
+            bestOpenness = minOpp;
+            safest = m;
+          }
+        }
+        const ax = safest ? safest.x - gk.x : 0;
+        const ay = safest ? safest.y - gk.y : isHome ? -1 : 1;
+        this.executePass(gk, false, ax, ay);
       }
       return;
     }
 
-    // Check incoming fast shot toward this GK's goal
-    const ballHeadingToGoal = isHome ? this.ball.vy > 110 : this.ball.vy < -110;
-    const closeToGoal = isHome ? this.ball.y > PITCH.height - 170 : this.ball.y < 170;
+    // Predictive dive for incoming shots
+    const ballHeadingToGoal = isHome ? this.ball.vy > 85 : this.ball.vy < -85;
+    const closeToGoal = isHome ? this.ball.y > PITCH.height - 220 : this.ball.y < 220;
 
     if (ballHeadingToGoal && closeToGoal && gk.diveTimer <= 0 && !this.ball.ownerId) {
-      // Predict intersection X at goal line
       const timeToLine = Math.abs((baseGoalY - this.ball.y) / (this.ball.vy || 1));
-      const predX = clamp(this.ball.x + this.ball.vx * timeToLine, PITCH.width / 2 - goalHalf - 10, PITCH.width / 2 + goalHalf + 10);
-      const dx = predX - gk.x;
-      if (Math.abs(dx) > 10 && timeToLine < 0.55) {
+      const predX = this.ball.x + this.ball.vx * timeToLine + 0.5 * this.ballCurveX * timeToLine * timeToLine;
+      const clampedPredX = clamp(predX, PITCH.width / 2 - goalHalf - 10, PITCH.width / 2 + goalHalf + 10);
+      const dx = clampedPredX - gk.x;
+      const reactionWindow = this.difficulty === 'dificil' ? 0.68 : this.difficulty === 'facil' ? 0.45 : 0.58;
+
+      if (Math.abs(dx) > 8 && timeToLine < reactionWindow) {
         gk.diveDir = dx > 0 ? 1 : -1;
-        gk.diveTimer = 0.42;
-        gk.vx = gk.diveDir * 145;
+        gk.diveTimer = 0.44;
+        const diveSpeed = clamp(Math.abs(dx) / Math.max(0.18, timeToLine), 125, 195);
+        gk.vx = gk.diveDir * diveSpeed;
       }
     }
 
     if (gk.diveTimer > 0) {
       gk.x += gk.vx * dt;
-      gk.vx *= 0.93;
-      gk.x = clamp(gk.x, PITCH.width / 2 - goalHalf - 12, PITCH.width / 2 + goalHalf + 12);
+      gk.vx *= Math.pow(0.92, dt * 60);
+      gk.x = clamp(gk.x, PITCH.width / 2 - goalHalf - 10, PITCH.width / 2 + goalHalf + 10);
       return;
     }
 
-    // Track ball laterally along goal mouth
+    // Angle-cutting positioning between ball and goal center
+    const ballDistToGoal = Math.abs(baseGoalY - this.ball.y);
+    const angleWeight = clamp(1 - ballDistToGoal / 380, 0.38, 0.72);
     const targetX = clamp(
-      PITCH.width / 2 + (this.ball.x - PITCH.width / 2) * 0.42,
+      PITCH.width / 2 + (this.ball.x - PITCH.width / 2) * angleWeight,
       PITCH.width / 2 - goalHalf,
       PITCH.width / 2 + goalHalf
     );
-    const advanceY = closeToGoal ? (isHome ? PITCH.height - 26 : 26) : baseGoalY;
-    this.steerPlayerToward(gk, targetX, advanceY, dt, 0.95);
+    const stepOut = ballDistToGoal < 165 ? 14 : 5;
+    const targetY = isHome ? PITCH.height - 14 - stepOut : 14 + stepOut;
+
+    this.steerPlayerToward(gk, targetX, targetY, dt, 1.05);
     gk.dirX = 0;
     gk.dirY = isHome ? -1 : 1;
   }
@@ -835,27 +1013,28 @@ export class FootballEngine {
     const dx = tx - p.x;
     const dy = ty - p.y;
     const d = Math.hypot(dx, dy);
-    if (d < 4) {
-      p.vx = 0;
-      p.vy = 0;
+    if (d < 3.5) {
+      p.vx *= Math.pow(0.7, dt * 60);
+      p.vy *= Math.pow(0.7, dt * 60);
       return;
     }
     const nx = dx / d;
     const ny = dy / d;
     const spd = p.speed * speedFactor;
-    p.vx = nx * spd;
-    p.vy = ny * spd;
+    const blend = 1 - Math.pow(0.001, dt);
+    p.vx += (nx * spd - p.vx) * blend;
+    p.vy += (ny * spd - p.vy) * blend;
     p.dirX = nx;
     p.dirY = ny;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.animFrame += dt * 17;
+    p.animFrame += dt * 18;
     this.clampPlayerToBounds(p);
   }
 
   private clampPlayerToBounds(p: Player) {
-    p.x = clamp(p.x, -12, PITCH.width + 12);
-    p.y = clamp(p.y, -10, PITCH.height + 10);
+    p.x = clamp(p.x, -10, PITCH.width + 10);
+    p.y = clamp(p.y, -8, PITCH.height + 8);
   }
 
   private resolvePlayerCollisions() {
@@ -866,9 +1045,9 @@ export class FootballEngine {
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const d = Math.hypot(dx, dy);
-        const minD = PLAYER_RADIUS * 1.45;
+        const minD = PLAYER_RADIUS * 1.5;
         if (d > 0.01 && d < minD) {
-          const push = (minD - d) * 0.5;
+          const push = (minD - d) * 0.55;
           const nx = dx / d;
           const ny = dy / d;
           a.x -= nx * push;
@@ -876,11 +1055,11 @@ export class FootballEngine {
           b.x += nx * push;
           b.y += ny * push;
 
-          // Physical steal if carrier collides solidly with defender
-          if (this.ball.ownerId === a.id && b.team !== a.team && Math.random() < 0.06) {
+          // Physical contest steal on solid collision
+          if (this.ball.ownerId === a.id && b.team !== a.team && Math.random() < 0.08) {
             this.ball.ownerId = b.id;
             if (b.team === 'home' && b.role !== 'GK') this.controlledId = b.id;
-          } else if (this.ball.ownerId === b.id && a.team !== b.team && Math.random() < 0.06) {
+          } else if (this.ball.ownerId === b.id && a.team !== b.team && Math.random() < 0.08) {
             this.ball.ownerId = a.id;
             if (a.team === 'home' && a.role !== 'GK') this.controlledId = a.id;
           }
@@ -896,28 +1075,41 @@ export class FootballEngine {
 
     const owner = this.getBallOwner();
     if (owner) {
-      this.ball.x = owner.x + owner.dirX * 9.5;
-      this.ball.y = owner.y + owner.dirY * 8.5;
+      const targetX = owner.x + owner.dirX * 8.8;
+      const targetY = owner.y + owner.dirY * 8.2;
+      const smooth = 1 - Math.pow(0.0001, dt);
+      this.ball.x += (targetX - this.ball.x) * smooth;
+      this.ball.y += (targetY - this.ball.y) * smooth;
       this.ball.z = 0;
       this.ball.vx = owner.vx;
       this.ball.vy = owner.vy;
       this.ball.vz = 0;
+      this.ballCurveX = 0;
+      this.ballCurveY = 0;
       this.ball.spin += Math.hypot(owner.vx, owner.vy) * dt * 0.14;
       return;
+    }
+
+    // Apply subtle Magnus curve on shots
+    if (this.ballCurveX !== 0 || this.ballCurveY !== 0) {
+      this.ball.vx += this.ballCurveX * dt;
+      this.ball.vy += this.ballCurveY * dt;
+      this.ballCurveX *= Math.pow(0.97, dt * 60);
+      this.ballCurveY *= Math.pow(0.97, dt * 60);
     }
 
     // Free ball motion
     this.ball.x += this.ball.vx * dt;
     this.ball.y += this.ball.vy * dt;
 
-    // Vertical gravity & bounce
+    // Vertical gravity & clean turf bounce
     if (this.ball.z > 0 || this.ball.vz !== 0) {
       this.ball.z += this.ball.vz * dt;
-      this.ball.vz -= 290 * dt;
+      this.ball.vz -= 310 * dt;
       if (this.ball.z <= 0) {
         this.ball.z = 0;
-        if (Math.abs(this.ball.vz) > 35) {
-          this.ball.vz = -this.ball.vz * 0.48;
+        if (Math.abs(this.ball.vz) > 28) {
+          this.ball.vz = -this.ball.vz * 0.42;
         } else {
           this.ball.vz = 0;
         }
@@ -925,7 +1117,7 @@ export class FootballEngine {
     }
 
     // Ground & air friction
-    const friction = this.ball.z > 1 ? 0.992 : 0.972;
+    const friction = this.ball.z > 1 ? 0.992 : 0.976;
     this.ball.vx *= Math.pow(friction, dt * 60);
     this.ball.vy *= Math.pow(friction, dt * 60);
     this.ball.spin += Math.hypot(this.ball.vx, this.ball.vy) * dt * 0.16;
@@ -964,6 +1156,7 @@ export class FootballEngine {
           this.ball.vy = (this.ball.vy - 2 * dot * ny) * 0.72;
           this.ball.x = post.x + nx * (BALL_RADIUS + 4);
           this.ball.y = post.y + ny * (BALL_RADIUS + 4);
+          this.ballCurveX = 0;
           sound.postHit();
           this.showTransientBanner('NA TRAVE!', 'POR POUCO!');
           this.spawnDust(post.x, post.y, '#ffffff');
@@ -994,38 +1187,62 @@ export class FootballEngine {
       }
     }
 
-    // Check Pickup / GK Saves
-    if (this.ball.pickupCooldown <= 0 && this.ball.z < 18) {
+    // Check First-Touch Reception / Interception / GK Saves
+    if (this.ball.pickupCooldown <= 0 && this.ball.z < 22) {
       const ballSpeed = Math.hypot(this.ball.vx, this.ball.vy);
       for (const p of this.players) {
         if (p.stunTimer > 0) continue;
-        const reach = p.role === 'GK' ? (p.diveTimer > 0 ? 19 : 13.5) : 11.5;
+        const isFriendlyPass = this.ball.lastTouchTeam === p.team;
+        const reach =
+          p.role === 'GK'
+            ? p.diveTimer > 0
+              ? 20.5
+              : 13.5
+            : isFriendlyPass
+            ? 14
+            : 11.5;
+
         if (dist(p.x, p.y, this.ball.x, this.ball.y) < reach) {
-          if (p.role === 'GK' && ballSpeed > 115) {
+          if (p.role === 'GK' && ballSpeed > 110 && !isFriendlyPass) {
             // Goalkeeper Save!
             sound.save();
             if (p.team === 'home') this.stats.homeSaves++;
             else this.stats.awaySaves++;
-            this.showTransientBanner('GRANDE DEFESA!', `${p.team === 'home' ? this.homeClub.shortName : this.awayClub.shortName} #1`);
+            this.showTransientBanner(
+              'GRANDE DEFESA!',
+              `${p.team === 'home' ? this.homeClub.shortName : this.awayClub.shortName} #1`
+            );
             this.spawnDust(this.ball.x, this.ball.y, '#38bdf8');
-            if (ballSpeed > 280 && Math.random() < 0.45) {
-              // Parry out
-              this.ball.vx = (Math.random() - 0.5) * 140;
-              this.ball.vy = (p.team === 'home' ? -1 : 1) * 120;
-              this.ball.pickupCooldown = 0.25;
+            this.ballCurveX = 0;
+            this.ballCurveY = 0;
+
+            if (ballSpeed > 290 && Math.random() < 0.55) {
+              // Realistic parry away from goal toward wings
+              const sideDir = this.ball.x >= PITCH.width / 2 ? 1 : -1;
+              this.ball.vx = sideDir * (95 + Math.random() * 65);
+              this.ball.vy = (p.team === 'home' ? -1 : 1) * (115 + Math.random() * 45);
+              this.ball.vz = 14;
+              this.ball.pickupCooldown = 0.24;
             } else {
-              // Catch cleanly
+              // Clean catch + quick distribution
               this.ball.ownerId = p.id;
-              p.aiThinkTimer = 0.48;
+              this.ball.z = 0;
+              this.ball.vz = 0;
+              p.aiThinkTimer = 0.36;
             }
           } else {
+            // Clean first-touch control (kills awkward bounce on trap)
             this.ball.ownerId = p.id;
+            this.ball.z = 0;
+            this.ball.vz = 0;
+            this.ballCurveX = 0;
+            this.ballCurveY = 0;
             this.ball.lastTouchTeam = p.team;
             this.ball.lastTouchNumber = p.number;
             if (p.team === 'home' && p.role !== 'GK') {
               this.controlledId = p.id;
             } else if (p.role === 'GK') {
-              p.aiThinkTimer = 0.45;
+              p.aiThinkTimer = 0.36;
             }
           }
           return;
@@ -1033,22 +1250,25 @@ export class FootballEngine {
       }
     }
 
-    // Sidelines & Endlines (Crisp Arcade Boundary + Quick Restart)
+    // Sidelines & Endlines (Crisp Arcade Boundary)
     if (this.ball.x < 0) {
       this.ball.x = 2;
       this.ball.vx = Math.abs(this.ball.vx) * 0.65;
+      this.ballCurveX = 0;
     } else if (this.ball.x > PITCH.width) {
       this.ball.x = PITCH.width - 2;
       this.ball.vx = -Math.abs(this.ball.vx) * 0.65;
+      this.ballCurveX = 0;
     }
 
     if (this.ball.y < 0 && !inGoalMouthX) {
-      // Quick bounce / goal kick reset if way past
       this.ball.y = 3;
       this.ball.vy = Math.abs(this.ball.vy) * 0.55;
+      this.ballCurveX = 0;
     } else if (this.ball.y > PITCH.height && !inGoalMouthX) {
       this.ball.y = PITCH.height - 3;
       this.ball.vy = -Math.abs(this.ball.vy) * 0.55;
+      this.ballCurveX = 0;
     }
   }
 
