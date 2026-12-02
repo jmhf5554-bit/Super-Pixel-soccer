@@ -468,323 +468,279 @@ function drawPlayerSprite(
   const shortsColor = isGK ? '#1e293b' : club.kit.shorts;
   const socksColor = isGK ? club.kit.gkPrimary : club.kit.socks;
 
-  // HD-2D cel-shaded palette with crisp tonal separation
-  const shirtShadow = shadeHex(primary, -34);
-  const shirtHighlight = shadeHex(primary, 24);
-  const shirtRim = shadeHex(primary, -65);
-  const shortsShadow = shadeHex(shortsColor, -28);
-  const skinShadow = shadeHex(p.skinColor, -28);
+  // Clean modern pixel shading (no heavy retro black outline)
+  const shirtShadow = shadeHex(primary, -30);
+  const shirtHighlight = shadeHex(primary, 20);
+  const shortsShadow = shadeHex(shortsColor, -26);
+  const skinShadow = shadeHex(p.skinColor, -26);
   const skinHighlight = shadeHex(p.skinColor, 14);
-  const skinRim = shadeHex(p.skinColor, -68);
-  const hairShadow = shadeHex(p.hairColor, -26);
-  const hairHighlight = shadeHex(p.hairColor, 26);
+  const hairShadow = shadeHex(p.hairColor, -24);
+  const hairHighlight = shadeHex(p.hairColor, 22);
 
   ctx.save();
   ctx.translate(px, py);
 
   // Diving GK or sliding tackle pose
   if (p.diveTimer > 0 && isGK) {
-    ctx.translate(0, -8);
-    ctx.rotate((p.diveDir || 1) * 1.25);
-    ctx.translate(0, 8);
+    ctx.translate(0, -6);
+    ctx.rotate((p.diveDir || 1) * 1.2);
+    ctx.translate(0, 6);
   } else if (p.slideTimer > 0) {
     const angle = Math.atan2(p.slideDirY, p.slideDirX);
-    ctx.translate(0, -5);
-    ctx.rotate(angle * 0.42);
-    ctx.translate(0, 5);
+    ctx.translate(0, -4);
+    ctx.rotate(angle * 0.4);
+    ctx.translate(0, 4);
   }
 
   const speedMag = Math.hypot(p.vx, p.vy);
-  const stridePhase = p.animFrame * 0.36;
-  const stride = speedMag > 8 ? Math.sin(stridePhase) * 2.8 : 0;
-  const legLiftL = speedMag > 8 ? Math.max(0, -Math.sin(stridePhase)) * 1.8 : 0;
-  const legLiftR = speedMag > 8 ? Math.max(0, Math.sin(stridePhase)) * 1.8 : 0;
+  const stridePhase = p.animFrame * 0.38;
+  const stride = speedMag > 8 ? Math.sin(stridePhase) * 2.1 : 0;
+  const legLiftL = speedMag > 8 ? Math.max(0, -Math.sin(stridePhase)) * 1.3 : 0;
+  const legLiftR = speedMag > 8 ? Math.max(0, Math.sin(stridePhase)) * 1.3 : 0;
   const facingUp = p.dirY < -0.25;
-  const bob = speedMag > 8 ? Math.abs(Math.cos(stridePhase)) * 1.0 : 0;
-  const bobI = Math.round(bob);
+  const bobI = speedMag > 8 ? Math.round(Math.abs(Math.cos(stridePhase)) * 0.9) : 0;
 
-  // --- Articulated Legs with Clear Strides, Visible Socks & Football Boots ---
+  // --- Short Articulated Chibi Legs & Boots ---
   const drawLeg = (lx: number, strideOffset: number, lift: number, isBackLeg: boolean) => {
-    const hipY = -9 - bobI;
+    const hipY = -6 - bobI;
     const footY = -1 + Math.round(strideOffset - lift);
 
-    // Shorts leg
-    ctx.fillStyle = isBackLeg ? shortsShadow : shortsColor;
-    ctx.fillRect(lx, hipY, 3, 3);
-
-    // Knee / calf skin
-    const kneeLen = Math.max(1, footY - (hipY + 3) - 3);
+    // Short leg skin + sock
     ctx.fillStyle = isBackLeg ? skinShadow : p.skinColor;
-    ctx.fillRect(lx, hipY + 3, 2, kneeLen);
+    ctx.fillRect(lx, hipY, 3, 2);
 
-    // Sock + clean top cuff stripe
-    const sockTop = footY - 3;
-    ctx.fillStyle = isBackLeg ? shadeHex(socksColor, -24) : socksColor;
-    ctx.fillRect(lx, sockTop, 2, 3);
-    ctx.fillStyle = isBackLeg ? shadeHex(accent, -28) : accent;
-    ctx.fillRect(lx, sockTop, 2, 1);
+    ctx.fillStyle = isBackLeg ? shadeHex(socksColor, -22) : socksColor;
+    ctx.fillRect(lx, Math.max(hipY + 1, footY - 2), 3, 2);
 
-    // Polished football boot with toe highlight
+    // Compact football boot
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(lx, footY, 3, 2);
-    ctx.fillStyle = isGK ? '#38bdf8' : '#e2e8f0';
+    ctx.fillStyle = isGK ? '#38bdf8' : '#cbd5e1';
     ctx.fillRect(lx + 1, footY, 2, 1);
   };
 
-  const kickExtra = p.kickTimer > 0 ? (facingUp ? -2.8 : 2.8) : 0;
+  const kickExtra = p.kickTimer > 0 ? (facingUp ? -2.2 : 2.2) : 0;
   drawLeg(-4, stride + kickExtra, legLiftL, stride < 0);
   drawLeg(1, -stride, legLiftR, stride >= 0);
 
-  // --- Sleek Tapered Shorts Waist ---
-  const waistY = -10 - bobI;
+  // --- Short Shorts ---
+  const shortsY = -8 - bobI;
   ctx.fillStyle = shortsColor;
-  ctx.fillRect(-4, waistY, 8, 2);
+  ctx.fillRect(-5, shortsY, 10, 3);
   ctx.fillStyle = shortsShadow;
-  ctx.fillRect(-4, waistY + 1, 8, 1);
+  ctx.fillRect(-5, shortsY + 2, 10, 1);
+  // Subtle split between legs
+  ctx.fillRect(-1, shortsY + 1, 2, 2);
 
-  // --- Compact Athletic Torso (Charismatic HD-2D Proportion) ---
-  const torsoTop = -18 - bobI;
-
-  // Clean subtle tinted contour around torso
-  ctx.fillStyle = shirtRim;
-  ctx.fillRect(-4, torsoTop - 1, 8, 1);
-  ctx.fillRect(-5, torsoTop, 1, 7);
-  ctx.fillRect(4, torsoTop, 1, 7);
-
-  // Rounded shoulder + slim waist torso fill
+  // --- Short Compact Shirt / Torso (10x6, stepped shoulder corners) ---
+  const torsoTop = -14 - bobI;
   ctx.fillStyle = primary;
-  ctx.fillRect(-4, torsoTop, 8, 8);
+  ctx.fillRect(-4, torsoTop, 8, 1);
+  ctx.fillRect(-5, torsoTop + 1, 10, 5);
 
-  // Cel-shaded shoulder highlight & waist shadow
+  // Subtle cel-shading on shirt
   ctx.fillStyle = shirtHighlight;
   ctx.fillRect(-3, torsoTop, 5, 1);
   ctx.fillStyle = shirtShadow;
-  ctx.fillRect(-4, torsoTop + 7, 8, 1);
-  ctx.fillRect(3, torsoTop + 1, 1, 6);
+  ctx.fillRect(-5, torsoTop + 5, 10, 1);
+  ctx.fillRect(4, torsoTop + 1, 1, 4);
 
-  // Preserve exact club kit patterns cleanly on torso
+  // Club kit patterns mapped onto compact 10x6 jersey
   if (!isGK) {
     const pat = club.kit.pattern;
     if (pat === 'stripes') {
       ctx.fillStyle = secondary;
-      ctx.fillRect(-3, torsoTop, 2, 8);
-      ctx.fillRect(1, torsoTop, 2, 8);
+      ctx.fillRect(-3, torsoTop + 1, 2, 5);
+      ctx.fillRect(1, torsoTop + 1, 2, 5);
     } else if (pat === 'hoops') {
       ctx.fillStyle = secondary;
-      ctx.fillRect(-4, torsoTop + 2, 8, 2);
-      ctx.fillRect(-4, torsoTop + 5, 8, 2);
+      ctx.fillRect(-5, torsoTop + 1, 10, 2);
+      ctx.fillRect(-5, torsoTop + 4, 10, 2);
     } else if (pat === 'band') {
       ctx.fillStyle = secondary;
-      ctx.fillRect(-4, torsoTop + 2, 8, 2);
+      ctx.fillRect(-5, torsoTop + 2, 10, 2);
       ctx.fillStyle = accent;
-      ctx.fillRect(-4, torsoTop + 4, 8, 1);
+      ctx.fillRect(-5, torsoTop + 4, 10, 1);
     } else if (pat === 'sash') {
       ctx.fillStyle = secondary;
-      for (let i = 0; i < 6; i++) {
-        ctx.fillRect(-3 + i, torsoTop + 1 + i, 2, 2);
+      for (let i = 0; i < 5; i++) {
+        ctx.fillRect(-4 + i * 1.5, torsoTop + 1 + i, 2, 1);
       }
     } else if (pat === 'sleeves') {
       ctx.fillStyle = secondary;
-      ctx.fillRect(-4, torsoTop, 1, 3);
-      ctx.fillRect(3, torsoTop, 1, 3);
+      ctx.fillRect(-5, torsoTop + 1, 2, 3);
+      ctx.fillRect(3, torsoTop + 1, 2, 3);
     } else if (pat === 'half') {
       ctx.fillStyle = secondary;
-      ctx.fillRect(0, torsoTop, 4, 8);
+      ctx.fillRect(0, torsoTop, 4, 1);
+      ctx.fillRect(0, torsoTop + 1, 5, 5);
     }
   } else {
     ctx.fillStyle = secondary;
     ctx.fillRect(-3, torsoTop, 6, 2);
   }
 
-  // Collar / Neck
+  // Collar detail
   ctx.fillStyle = accent;
   ctx.fillRect(-2, torsoTop, 4, 1);
-  ctx.fillStyle = p.skinColor;
-  ctx.fillRect(-2, torsoTop - 1, 4, 1);
 
-  // Jersey number
-  if (facingUp || !isGK) {
+  // Compact jersey number on back (when facing up) or front
+  if (facingUp) {
     ctx.fillStyle = isGK ? '#ffffff' : club.kit.numberColor;
     ctx.font = 'bold 5px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.fillText(String(p.number), 0, torsoTop + 2);
+    ctx.fillText(String(p.number), 0, torsoTop + 1);
   }
 
-  // --- Shoulders & Arms Slightly Separated with Natural Swing ---
-  const armSwing = Math.round(stride * 0.9);
+  // --- Short Arms with Natural Swing ---
+  const armSwing = Math.round(stride * 0.75);
   const sleeveColor = !isGK && club.kit.pattern === 'sleeves' ? secondary : primary;
-  const sleeveShade = shadeHex(sleeveColor, -28);
+  const sleeveShade = shadeHex(sleeveColor, -26);
 
   const drawArm = (ax: number, swingY: number, isShaded: boolean) => {
-    const ay = torsoTop + swingY;
-    // Slight crease shadow between torso and arm for clear separation
+    const ay = torsoTop + 1 + swingY;
     ctx.fillStyle = isShaded ? sleeveShade : sleeveColor;
-    ctx.fillRect(ax, ay, 2, 3);
-    ctx.fillStyle = isShaded ? skinShadow : p.skinColor;
-    ctx.fillRect(ax, ay + 3, 2, 2);
-    // Hand or padded GK glove
-    ctx.fillStyle = isGK ? '#f0f9ff' : isShaded ? skinShadow : skinHighlight;
-    ctx.fillRect(ax, ay + 5, 2, 2);
+    ctx.fillRect(ax, ay, 2, 2);
+    ctx.fillStyle = isGK ? '#e0f2fe' : isShaded ? skinShadow : p.skinColor;
+    ctx.fillRect(ax, ay + 2, 2, 2);
     if (isGK) {
       ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(ax, ay + 5, 2, 1);
+      ctx.fillRect(ax, ay + 2, 2, 1);
     }
   };
 
   if (p.diveTimer > 0 && isGK) {
-    drawArm(-7, -5, false);
-    drawArm(5, -5, false);
+    drawArm(-7, -3, false);
+    drawArm(5, -3, false);
   } else {
-    // 1px visual gap from torso (-4..+3) by placing arms at -7..-5 and +5..+7 with rounded shoulder bridge
-    ctx.fillStyle = sleeveColor;
-    ctx.fillRect(-5, torsoTop + Math.max(0, armSwing), 1, 2);
-    ctx.fillStyle = sleeveShade;
-    ctx.fillRect(4, torsoTop + Math.max(0, -armSwing), 1, 2);
     drawArm(-7, armSwing, false);
     drawArm(5, -armSwing, true);
   }
 
-  // --- Charismatic Larger HD-2D Head (10x10 rounded oval with ears, eyebrows & expressive eyes) ---
-  const headTop = torsoTop - 11;
+  // --- Wide Stepped-Corner Chibi Head (12px wide x 9px tall) ---
+  const headTop = torsoTop - 9;
 
-  // Soft tinted perimeter rim (never harsh black)
-  ctx.fillStyle = skinRim;
-  ctx.fillRect(-3, headTop - 1, 6, 1);
-  ctx.fillRect(-5, headTop + 1, 1, 7);
-  ctx.fillRect(4, headTop + 1, 1, 7);
-  ctx.fillRect(-3, headTop + 9, 6, 1);
-
-  // Ears
-  ctx.fillStyle = skinShadow;
-  ctx.fillRect(-6, headTop + 4, 1, 3);
-  ctx.fillRect(5, headTop + 4, 1, 3);
-
-  // Rounded face base
+  // Stepped pixel silhouette:
+  // row 0: 8px (-4..+3)
+  // row 1: 10px (-5..+4)
+  // rows 2..6: 12px (-6..+5) wide chibi cheeks
+  // row 7: 10px (-5..+4)
+  // row 8: 8px (-4..+3) soft chin
   ctx.fillStyle = p.skinColor;
-  ctx.fillRect(-3, headTop, 6, 9);
-  ctx.fillRect(-4, headTop + 1, 8, 7);
+  ctx.fillRect(-4, headTop, 8, 9);
+  ctx.fillRect(-5, headTop + 1, 10, 7);
+  ctx.fillRect(-6, headTop + 2, 12, 5);
 
-  // Subtle forehead highlight & jawline/cheek cel-shading
+  // Subtle face shading & highlight
   ctx.fillStyle = skinHighlight;
-  ctx.fillRect(-2, headTop + 2, 4, 2);
+  ctx.fillRect(-3, headTop + 2, 6, 2);
   ctx.fillStyle = skinShadow;
-  ctx.fillRect(-3, headTop + 8, 6, 1);
-  ctx.fillRect(3, headTop + 3, 1, 5);
+  ctx.fillRect(-4, headTop + 8, 8, 1);
+  ctx.fillRect(-5, headTop + 7, 1, 1);
+  ctx.fillRect(4, headTop + 7, 1, 1);
 
   if (facingUp) {
-    // Back of head: full voluminous hair with rounded highlight band
+    // Back of wide head covered in stepped pixel hair
     ctx.fillStyle = p.hairColor;
-    ctx.fillRect(-3, headTop - 1, 6, 1);
-    ctx.fillRect(-4, headTop, 8, 7);
-    ctx.fillRect(-5, headTop + 1, 10, 5);
+    ctx.fillRect(-4, headTop - 1, 8, 1);
+    ctx.fillRect(-5, headTop, 10, 7);
+    ctx.fillRect(-6, headTop + 1, 12, 5);
     ctx.fillStyle = hairHighlight;
-    ctx.fillRect(-3, headTop, 5, 1);
-    ctx.fillRect(-4, headTop + 1, 2, 1);
+    ctx.fillRect(-3, headTop, 6, 1);
     ctx.fillStyle = hairShadow;
-    ctx.fillRect(-4, headTop + 6, 8, 2);
+    ctx.fillRect(-5, headTop + 6, 10, 2);
 
     if (p.hairStyle === 'afro') {
       ctx.fillStyle = p.hairColor;
-      ctx.fillRect(-4, headTop - 3, 8, 3);
-      ctx.fillRect(-6, headTop - 1, 12, 6);
-      ctx.fillStyle = hairHighlight;
-      ctx.fillRect(-3, headTop - 2, 5, 1);
-    } else if (p.hairStyle === 'long') {
-      // Tied-back hair / ponytail
-      ctx.fillStyle = p.hairColor;
-      ctx.fillRect(-1, headTop + 7, 2, 3);
+      ctx.fillRect(-5, headTop - 2, 10, 2);
+      ctx.fillRect(-7, headTop, 14, 5);
       ctx.fillStyle = hairShadow;
-      ctx.fillRect(-1, headTop + 6, 2, 1);
-    } else if (p.hairStyle === 'spiky') {
+      ctx.fillRect(-5, headTop + 5, 10, 2);
+    } else if (p.hairStyle === 'long') {
       ctx.fillStyle = p.hairColor;
-      ctx.fillRect(-3, headTop - 3, 2, 2);
-      ctx.fillRect(0, headTop - 3, 2, 2);
-      ctx.fillRect(2, headTop - 2, 2, 2);
+      ctx.fillRect(-2, headTop + 7, 4, 2);
     }
   } else {
     const lookX = p.dirX > 0.35 ? 1 : p.dirX < -0.35 ? -1 : 0;
-
-    // Expressive eyes: crisp white sclera + dark pupil
-    const leftEyeX = -3 + lookX;
-    const rightEyeX = 1 + lookX;
     const eyeY = headTop + 4;
+    const leftEyeX = -4 + lookX;
+    const rightEyeX = 2 + lookX;
+
+    // Big expressive eyes (2x3 / 2x2 dark + crisp white catchlight)
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(leftEyeX, eyeY, 2, 3);
+    ctx.fillRect(rightEyeX, eyeY, 2, 3);
 
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(leftEyeX, eyeY, 2, 2);
-    ctx.fillRect(rightEyeX, eyeY, 2, 2);
+    ctx.fillRect(leftEyeX, eyeY, 1, 1);
+    ctx.fillRect(rightEyeX, eyeY, 1, 1);
 
-    ctx.fillStyle = '#0f172a';
-    const pupilShift = lookX >= 0 ? 1 : 0;
-    ctx.fillRect(leftEyeX + pupilShift, eyeY, 1, 2);
-    ctx.fillRect(rightEyeX + pupilShift, eyeY, 1, 2);
-
-    // Distinct expressive eyebrows
+    // Marked dark eyebrows above eyes
     ctx.fillStyle = hairShadow;
-    ctx.fillRect(leftEyeX, eyeY - 1, 2, 1);
-    ctx.fillRect(rightEyeX, eyeY - 1, 2, 1);
+    ctx.fillRect(leftEyeX, eyeY - 2, 3, 1);
+    ctx.fillRect(rightEyeX - 1, eyeY - 2, 3, 1);
 
-    // Subtle rosy cheek / nose bridge
-    ctx.fillStyle = skinShadow;
-    ctx.fillRect(lookX, eyeY + 2, 1, 1);
-
-    // Optional beard following rounded jaw
+    // Optional beard along wide stepped chin
     if (p.hasBeard) {
       ctx.fillStyle = hairShadow;
-      ctx.fillRect(-4, headTop + 7, 8, 1);
-      ctx.fillRect(-3, headTop + 8, 6, 1);
+      ctx.fillRect(-5, headTop + 7, 10, 1);
+      ctx.fillRect(-4, headTop + 8, 8, 1);
     }
 
-    // Voluminous HD-2D front hairstyles
+    // Stepped dark/club hair silhouettes with well-defined pixel steps
     ctx.fillStyle = p.hairColor;
     if (p.hairStyle === 'afro') {
-      ctx.fillRect(-4, headTop - 3, 8, 3);
-      ctx.fillRect(-6, headTop - 1, 12, 4);
-      ctx.fillRect(-5, headTop + 2, 1, 2);
-      ctx.fillRect(4, headTop + 2, 1, 2);
+      ctx.fillRect(-5, headTop - 2, 10, 2);
+      ctx.fillRect(-6, headTop - 1, 12, 3);
+      ctx.fillRect(-7, headTop + 1, 14, 2);
+      ctx.fillRect(-6, headTop + 3, 1, 2);
+      ctx.fillRect(5, headTop + 3, 1, 2);
       ctx.fillStyle = hairHighlight;
-      ctx.fillRect(-3, headTop - 2, 4, 1);
-      ctx.fillStyle = hairShadow;
-      ctx.fillRect(-4, headTop + 1, 8, 1);
+      ctx.fillRect(-3, headTop - 1, 5, 1);
     } else if (p.hairStyle === 'spiky') {
-      ctx.fillRect(-4, headTop - 1, 8, 3);
-      ctx.fillRect(-3, headTop - 3, 2, 2);
-      ctx.fillRect(0, headTop - 4, 2, 3);
-      ctx.fillRect(2, headTop - 2, 2, 2);
-      ctx.fillRect(-5, headTop + 1, 1, 2);
-      ctx.fillRect(4, headTop + 1, 1, 2);
+      ctx.fillRect(-4, headTop - 1, 8, 2);
+      ctx.fillRect(-5, headTop, 10, 2);
+      ctx.fillRect(-3, headTop - 2, 2, 1);
+      ctx.fillRect(0, headTop - 3, 2, 2);
+      ctx.fillRect(3, headTop - 2, 2, 1);
+      ctx.fillRect(-6, headTop + 1, 1, 3);
+      ctx.fillRect(5, headTop + 1, 1, 3);
       ctx.fillStyle = hairHighlight;
-      ctx.fillRect(0, headTop - 3, 2, 1);
+      ctx.fillRect(0, headTop - 2, 2, 1);
     } else if (p.hairStyle === 'fade') {
-      // Tapered sides + styled topete volume
-      ctx.fillRect(-3, headTop - 2, 6, 3);
-      ctx.fillRect(-4, headTop, 8, 2);
-      ctx.fillStyle = hairHighlight;
-      ctx.fillRect(-2, headTop - 2, 4, 1);
-      ctx.fillStyle = hairShadow;
-      ctx.fillRect(-5, headTop + 1, 1, 3);
-      ctx.fillRect(4, headTop + 1, 1, 3);
-    } else if (p.hairStyle === 'long') {
-      // Tied top-knot / man-bun + parted locks
-      ctx.fillRect(-1, headTop - 3, 3, 2);
-      ctx.fillRect(-4, headTop - 1, 8, 3);
-      ctx.fillRect(-5, headTop + 1, 2, 3);
-      ctx.fillRect(3, headTop + 1, 2, 3);
+      // Stepped top crown + clean side steps
+      ctx.fillRect(-4, headTop - 1, 8, 2);
+      ctx.fillRect(-5, headTop, 10, 2);
+      ctx.fillRect(-6, headTop + 2, 1, 2);
+      ctx.fillRect(5, headTop + 2, 1, 2);
       ctx.fillStyle = hairHighlight;
       ctx.fillRect(-2, headTop - 1, 4, 1);
+    } else if (p.hairStyle === 'long') {
+      // Top knot + stepped side locks
+      ctx.fillRect(-2, headTop - 2, 4, 1);
+      ctx.fillRect(-4, headTop - 1, 8, 2);
+      ctx.fillRect(-5, headTop, 10, 2);
+      ctx.fillRect(-6, headTop + 1, 2, 4);
+      ctx.fillRect(4, headTop + 1, 2, 4);
+      ctx.fillStyle = hairHighlight;
+      ctx.fillRect(-3, headTop, 6, 1);
     } else if (p.hairStyle === 'buzz') {
       ctx.fillStyle = hairShadow;
-      ctx.fillRect(-3, headTop - 1, 6, 1);
-      ctx.fillRect(-4, headTop, 8, 2);
+      ctx.fillRect(-4, headTop, 8, 1);
+      ctx.fillRect(-5, headTop + 1, 10, 1);
+      ctx.fillRect(-6, headTop + 2, 1, 1);
+      ctx.fillRect(5, headTop + 2, 1, 1);
     } else {
-      // 'short': styled side-swept fringe with clean volume
-      ctx.fillRect(-3, headTop - 2, 6, 2);
-      ctx.fillRect(-4, headTop, 8, 2);
-      ctx.fillRect(-5, headTop + 1, 1, 2);
-      ctx.fillRect(4, headTop + 1, 1, 2);
-      ctx.fillRect(-3, headTop + 2, 4, 1);
+      // 'short': classic stepped pixel-art hair with clean temple steps & side fringe
+      ctx.fillRect(-4, headTop - 1, 8, 2);
+      ctx.fillRect(-5, headTop, 10, 2);
+      ctx.fillRect(-6, headTop + 1, 2, 3);
+      ctx.fillRect(4, headTop + 1, 2, 3);
+      // Stepped fringe notch
+      ctx.fillRect(-3, headTop + 2, 3, 1);
       ctx.fillStyle = hairHighlight;
-      ctx.fillRect(-2, headTop - 1, 4, 1);
+      ctx.fillRect(-3, headTop, 5, 1);
     }
   }
 
